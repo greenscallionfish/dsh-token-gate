@@ -12,6 +12,7 @@ const notes = [];
 
 const required = [
   "index.js",
+  "client.js",
   "cordis.patch.yml",
   "icon.svg",
   "README.md",
@@ -52,6 +53,7 @@ if (!pkg.bin?.tokengate) problems.push("package.json 缺少 bin.tokengate");
 // Shipped code must not reach outside the package directory.
 const shipped = [
   "index.js",
+  "client.js",
   ...fs.readdirSync(path.join(root, "src")).filter((f) => f.endsWith(".js")).map((f) => `src/${f}`),
 ];
 for (const file of shipped) {

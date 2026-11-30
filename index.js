@@ -215,6 +215,24 @@ export function apply(ctx, config = {}) {
     projectDir: config.projectDir ?? undefined,
   }
 
+  // Local data endpoint for the Web page: same origin, loopback only, no session data.
+  ctx.inject(['webServer'], (webCtx) => {
+    webCtx.effect(() =>
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: '/plugins/dsh-token-gate/api/summary',
+        async resource() {
+          const api = await loadApi(defaults)
+          const body = api.statsSnapshot({ model: defaults.defaultModel })
+          return new Response(JSON.stringify(body), {
+            status: 200,
+            headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },
+          })
+        },
+      }),
+    )
+  })
+
   ctx.effect(() =>
     ctx.tools.register(
       defineTool({

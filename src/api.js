@@ -5,7 +5,7 @@
 import fs from "node:fs";
 import path from "node:path";
 import { Tokenizer } from "./tokenizer.js";
-import { loadPrices, defaultModel, quote, formatMoney, priceWarning } from "./pricing.js";
+import { loadPrices, defaultModel, quote, formatMoney, priceWarning, isPeak } from "./pricing.js";
 import { readTextFile, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
 import { num, pct } from "./report.js";
 import { findDuplicates } from "./duplicates.js";
@@ -332,4 +332,57 @@ export function spentToday() {
   } catch {
     return 0;
   }
+}
+
+/**
+ * Snapshot for the Web page / any local consumer: nothing session-specific,
+ * just what the ledger and the price table currently say.
+ */
+export function statsSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } = {}) {
+  const prices = loadPrices(PRICES_FILE);
+  const limits = loadLimits(LIMITS_FILE);
+  const entries = readLedger(ledgerFile());
+  const today = todayBeijing();
+
+  const all = summarize(entries);
+  const todaySum = summarize(entries, { since: today });
+  const now = new Date();
+
+  return {
+    schema: 1,
+    generated_at: now.toISOString(),
+    currency: prices.currency ?? "CNY",
+    window: isPeak(now, prices) ? "peak" : "off_peak",
+    price_updated_at: prices.updated_at ?? null,
+    price_stale_warning: priceWarning(prices),
+    models: Object.fromEntries(
+      Object.entries(prices.models).map(([name, spec]) => [
+        name,
+        {
+          label: spec.label ?? name,
+          cache_hit: spec.cache_hit,
+          cache_miss: spec.cache_miss,
+          output: spec.output,
+          context: spec.context ?? null,
+        },
+      ]),
+    ),
+    limits: limits.profiles ?? {},
+    tokenizer: (() => {
+      const status = tokenizerStatus();
+      return { ready: status.ready, source: status.source ?? null, sha256_ok: Boolean(status.ok) };
+    })(),
+    today: { day: today, events: todaySum.events, tokens: todaySum.tokens, cost: todaySum.cost, verdicts: todaySum.verdicts },
+    all_time: { events: all.events, tokens: all.tokens, cost: all.cost, verdicts: all.verdicts },
+    by_day: all.byDay.slice(-days),
+    by_file: all.byFile.slice(0, topFiles),
+    recent: entries.slice(-recent).reverse().map((entry) => ({
+      ts: entry.ts,
+      kind: entry.kind ?? null,
+      path: entry.path ?? null,
+      tokens: entry.tokens ?? 0,
+      cost: entry.cost ?? 0,
+      verdict: entry.verdict ?? null,
+    })),
+  };
 }

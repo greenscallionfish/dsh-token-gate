@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-gate",
-  "version": "0.3.0",
+  "version": "0.4.0",
   "description": "Measure a file or directory's token count and DeepSeek cost before an agent reads it into context, with an allow/warn/block verdict.",
   "type": "module",
   "license": "MIT",
@@ -29,6 +29,7 @@
   },
   "exports": {
     ".": "./index.js",
+    "./client": "./client.js",
     "./cli": "./src/cli.js",
     "./src/*": "./src/*",
     "./package.json": "./package.json",
@@ -37,6 +38,7 @@
   },
   "files": [
     "index.js",
+    "client.js",
     "cordis.patch.yml",
     "src",
     "data/prices.json",
@@ -49,6 +51,11 @@
   "dsh": {
     "bundle": {
       "patch": "./cordis.patch.yml"
+    },
+    "client": {
+      "platform": "web",
+      "immediately": true,
+      "inject": ["@deepseek-ai/dsh-client-ui-conversation"]
     }
   },
   "scripts": {

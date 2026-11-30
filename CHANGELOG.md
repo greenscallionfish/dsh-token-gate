@@ -4,6 +4,22 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] — 2026-11-30
+
+### Added
+
+- **Web 内嵌面板**：输入框下方一枚 chip，显示"今日 X token · ¥Y"，点开看到今日费用、
+  裁定分布、最贵的文件与最近几次拦截。每 15 秒自动刷新，失败时降级成"统计不可用"。
+- 只读数据端点 `GET /plugins/dsh-token-gate/api/summary`：同源、仅本机、不含会话内容。
+  页面之外也能用 curl 查看。
+
+### Fixed
+
+- 重复段落超过 10 组时，读取计划只排除前 10 组（用于展示的列表被当成了全集）。
+- `plan`/`read` 传目录时报的是底层 `not a regular file`，现在直接提示用 `meter`。
+- `--budget 0` 语义不明确，现在明确表示"不限"，报告里也这么写。
+- 删掉 `pricing.js` 里遗留的无用变量。
+
 ## [0.3.0] — 2026-11-30
 
 ### Added
