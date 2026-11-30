@@ -10,6 +10,7 @@ import { readTextFile, decodeBuffer, buildSections, analyzeDirectory, humanBytes
 import { num, pct } from "./report.js";
 import { findDuplicates } from "./duplicates.js";
 import { planRead } from "./planner.js";
+import { sniff, extractZipText, extractPdfText, mediaDuration, estimateVideoFrames } from "./media.js";
 
 export { planRead };
 import { appendLedger, readLedger, summarize, todayBeijing } from "./ledger.js";
@@ -435,6 +436,100 @@ export function measureUpload(upload, { model = null, turns = 20, date = new Dat
   const resolvedModel = model ?? defaultModel(prices);
 
   if (!buf.length) throw new Error("上传内容为空");
+
+  // --- media pipeline: extract text (or duration) first, then price it ---
+  const media = prices.media ?? {};
+  const kind = sniff(buf);
+
+  if (kind === "zip") {
+    const extracted = extractZipText(buf);
+    if (extracted) {
+      const tk = getTokenizer();
+      const tokens = tk.count(extracted.text);
+      const cost = quote(prices, { model: resolvedModel, tokens, turns, date });
+      return {
+        kind: "document",
+        mode: "exact",
+        confidence: "exact",
+        format: extracted.format,
+        name,
+        bytes: buf.length,
+        chars: extracted.text.length,
+        lines: extracted.text.split(/\r\n|\n|\r/).length,
+        tok_per_char: tokens / Math.max(extracted.text.length, 1),
+        tokens,
+        cost,
+        estimate_note: `已从 ${extracted.format} 提取正文（${extracted.parts} 个部件）后精确计数；解析本身不产生额外费用`,
+      };
+    }
+  }
+
+  if (kind === "pdf") {
+    const extracted = extractPdfText(buf);
+    const tk = getTokenizer();
+    const tokens = extracted ? tk.count(extracted.text) : 0;
+    const cost = tokens ? quote(prices, { model: resolvedModel, tokens, turns, date }) : null;
+    // Chinese PDFs with embedded CID fonts extract as garbage; say so instead of lying.
+    const meaningful = extracted && extracted.text.replace(/[\s\p{P}]/gu, "").length > 20;
+    return {
+      kind: "pdf",
+      mode: meaningful ? "exact" : "unreliable",
+      confidence: meaningful ? "exact" : "low",
+      name,
+      bytes: buf.length,
+      chars: extracted?.text.length ?? 0,
+      tokens,
+      cost,
+      estimate_note: meaningful
+        ? "从 PDF 文本层提取后精确计数；扫描件需 OCR，未计入"
+        : "这个 PDF 提取不出可信文本（多为嵌入字体或扫描件）。请走官方文档解析/OCR：1.5 元 / 1000 页，再对提取结果计数",
+    };
+  }
+
+  if (kind === "audio" || kind === "video") {
+    const info = mediaDuration(buf);
+    if (!info) {
+      return {
+        kind,
+        mode: "unknown",
+        confidence: "low",
+        name,
+        bytes: buf.length,
+        tokens: 0,
+        estimate_note: `无法从 ${kind} 容器读出时长，无法估算`,
+      };
+    }
+    const charsPerSecond = Number(media.speech_chars_per_second ?? 3);
+    const seconds = info.seconds;
+    const estimatedChars = Math.round(seconds * charsPerSecond);
+    const tk = getTokenizer();
+    // Transcribed speech, measured on a representative sample of the same density.
+    const tokensPerChar = 0.6;
+    let tokens = Math.round(estimatedChars * tokensPerChar);
+    let frames = 0;
+    if (kind === "video") {
+      frames = estimateVideoFrames(seconds, Number(media.video_keyframes_per_minute ?? 6) / 60);
+      tokens += frames * Number(media.video_tokens_per_frame ?? 512);
+    }
+    const cost = quote(prices, { model: resolvedModel, tokens, turns, date });
+    const asr = media.asr_per_hour;
+    const asrCost = asr ? (seconds / 3600) * (asr.discount ?? asr.list ?? 0) : null;
+    return {
+      kind,
+      mode: "estimate",
+      confidence: "rough",
+      name,
+      bytes: buf.length,
+      duration_seconds: Math.round(seconds * 10) / 10,
+      container: info.container,
+      estimated_chars: estimatedChars,
+      frames: kind === "video" ? frames : null,
+      tokens,
+      cost,
+      asr_cost: asrCost,
+      estimate_note: `按 ${charsPerSecond} 字/秒 × ${tokensPerChar} token/字估算转写文本${kind === "video" ? `，另加 ${frames} 帧 × 512 token` : ""}；ASR 另按小时计费约 ¥${(asrCost ?? 0).toFixed(3)}。实际以转写结果为准`,
+    };
+  }
 
   const dimensions = imageDimensions(buf);
   if (dimensions) {

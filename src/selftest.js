@@ -5,6 +5,7 @@ import { fromByteChars, toByteChars } from "./bytes.js";
 import { buildSections } from "./meter.js";
 import { findDuplicates } from "./duplicates.js";
 import { planRead } from "./planner.js";
+import { sniff, xmlToText, mediaDuration } from "./media.js";
 import { isPeak, quote, loadPrices } from "./pricing.js";
 
 export async function selftest() {
@@ -79,6 +80,26 @@ export async function selftest() {
     plan.ranges.length > 0 && plan.ranges.every(([a, b]) => a >= 1 && b >= a),
     JSON.stringify(plan.ranges.slice(0, 4)),
   );
+
+  // 11. Media sniffing and the pieces of the extraction pipeline that need no fixture.
+  const zipHead = Buffer.from([0x50, 0x4b, 0x03, 0x04, 0, 0, 0, 0]);
+  check("媒体嗅探：ZIP 识别为 zip", sniff(zipHead) === "zip");
+  check("媒体嗅探：PDF 识别为 pdf", sniff(Buffer.from("%PDF-1.7\n", "latin1")) === "pdf");
+  check(
+    "XML → 纯文本",
+    xmlToText("<w:p><w:r><w:t>第一段 &amp; 第二句</w:t></w:r></w:p>") === "第一段 & 第二句",
+  );
+  const wav = Buffer.alloc(44 + 32000);
+  wav.write("RIFF", 0, "ascii");
+  wav.write("WAVE", 8, "ascii");
+  wav.write("fmt ", 12, "ascii");
+  wav.writeUInt32LE(16, 16);
+  wav.writeUInt16LE(1, 20);
+  wav.writeUInt16LE(1, 22);
+  wav.writeUInt32LE(16000, 24);
+  wav.writeUInt32LE(16000, 28); // byteRate
+  const duration = mediaDuration(wav);
+  check("WAV 时长解析", Boolean(duration) && Math.abs(duration.seconds - 2) < 0.2, duration ? `${duration.seconds.toFixed(2)}s` : "null");
 
   const passed = results.filter((r) => r.ok).length;
   console.log(`selftest: ${passed}/${results.length} 通过`);

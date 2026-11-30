@@ -4,6 +4,25 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.0] — 2026-11-30
+
+### Added
+
+- **非文本媒体的预测**。tokenizer 本质上只吃文本，缺的从来不是它，而是"把内容变成文本"
+  这一步；现在这一步补上了：
+  - `docx / pptx / xlsx / epub`：ZIP + XML 直接抽取正文 → **精确计数**（自带 ZIP 解析，无依赖）
+  - `PDF`：解 FlateDecode 流 + 提取 `Tj/TJ` 文本层 → 精确计数；抽不出可信文本（嵌入字体/扫描件）
+    时明确标注「不可靠」并提示走官方文档解析（1.5 元 / 1000 页）
+  - `音频 / 视频`：读容器头得到时长 → 按语速估算转写 token，并单列 ASR 费用（0.39 元/小时）；
+    视频额外按关键帧数 × 单帧 token 估算
+- 价格表新增 `media` 段：ASR、文档解析、TTS、语速与关键帧参数，全部可改。
+- 上传结果统一标注置信度：**精确 / 采样 ±1% / 粗估 / 不可靠**。
+- 自检从 14 项增至 18 项（媒体嗅探、XML 抽取、WAV 时长）。
+
+### Fixed
+
+- Windows 上 `Compress-Archive` 产出的 ZIP 用反斜杠作路径分隔符，导致 docx 识别失败。
+
 ## [0.7.0] — 2026-11-30
 
 ### Fixed

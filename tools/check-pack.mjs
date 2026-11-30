@@ -25,6 +25,7 @@ const required = [
   "src/pretokenize.js",
   "src/bytes.js",
   "src/meter.js",
+  "src/media.js",
   "src/pricing.js",
   "src/report.js",
   "src/ledger.js",

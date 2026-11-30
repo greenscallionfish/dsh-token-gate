@@ -334,50 +334,60 @@ window.__ModuleLoader__.load({
     }
 
     function UploadResult({ result }) {
-      if (result.kind === 'binary') {
+      if (result.kind === 'binary' || result.kind === 'unknown') {
         return h(
           'div',
           { style: { ...t.card, marginTop: 10 } },
           h('div', { style: t.cardLabel }, result.name),
-          h('div', null, '二进制内容无法直接计数。'),
+          h('div', null, '这种内容无法直接计数。'),
           h('div', { style: t.note }, result.estimate_note ?? ''),
         );
       }
 
       const isImage = result.kind === 'image';
       const isFile = result.kind === 'file';
+      const isTimed = result.kind === 'audio' || result.kind === 'video';
       const tokens = result.tokens;
       const ranges = result.plan?.ranges?.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join('、');
-      const badge = isImage
-        ? '估算（上限 1024）'
-        : isFile
-          ? result.mode === 'exact'
+
+      const badge =
+        result.confidence === 'exact'
+          ? isFile
             ? `精确 · ${result.took_ms}ms`
-            : `采样估算 ±${result.sample?.error_pct ?? 1}% · ${result.took_ms}ms`
-          : '精确';
+            : '精确'
+          : result.confidence === 'estimated'
+            ? `采样估算 ±${result.sample?.error_pct ?? 1}%${isFile ? ` · ${result.took_ms}ms` : ''}`
+            : result.confidence === 'rough'
+              ? '粗估（媒体转写后才有真值）'
+              : '不可靠（需 OCR / 解析服务）';
 
       let meta;
       if (isImage) {
         meta = `${result.width}×${result.height} ${result.format}${result.tokens_capped ? ' · 已触顶' : ''}`;
+      } else if (isTimed) {
+        meta = `${result.duration_seconds} 秒 · ${result.container}${result.frames ? ` · ${result.frames} 帧` : ''}${result.asr_cost != null ? ` · ASR 约 ¥${Number(result.asr_cost).toFixed(3)}` : ''}`;
       } else if (isFile) {
         meta = `${result.size_human} · ${result.path}`;
       } else {
-        meta = `${num(result.chars)} 字符 · ${result.lines} 行 · ${result.tok_per_char.toFixed(2)} 字符/token`;
+        meta = `${num(result.chars ?? 0)} 字符${result.format ? ` · ${result.format}` : ''}${result.lines ? ` · ${result.lines} 行` : ''}`;
       }
 
       return h(
         'div',
         { style: { ...t.card, marginTop: 10 } },
-        h('div', { style: t.cardLabel }, result.name ?? (result.path ? String(result.path).replace(/^.*[\\/]/, '') : '上传文件')),
+        h('div', { style: t.cardLabel }, result.name ?? (result.path ? String(result.path).replace(/^.*[\\/]/, '') : '文件')),
         h('div', { style: { ...t.big, fontSize: 30 } }, num(tokens), h('span', { style: t.bigUnit }, 'tokens')),
         h('div', { style: t.heroMeta }, h('span', null, meta), h('span', null, badge)),
         result.duplicates?.redundantRatio
           ? h('div', { style: t.note }, `重复 ${(result.duplicates.redundantRatio * 100).toFixed(0)}%（冗余 ${num(result.duplicates.redundantTokens)} token）`)
           : null,
         result.estimate_note ? h('div', { style: t.note }, result.estimate_note) : null,
-        !isImage && !isFile && ranges
-          ? h('div', { style: { marginTop: 8, fontSize: 12 } },
-              `建议只读：行 ${ranges}（${num(result.plan.picked_tokens)} token，占 ${(result.plan.coverage * 100).toFixed(0)}%，省 ${num(result.plan.saved_tokens)}）`)
+        !isImage && !isFile && !isTimed && ranges
+          ? h(
+              'div',
+              { style: { marginTop: 8, fontSize: 12 } },
+              `建议只读：行 ${ranges}（${num(result.plan.picked_tokens)} token，占 ${(result.plan.coverage * 100).toFixed(0)}%，省 ${num(result.plan.saved_tokens)}）`,
+            )
           : null,
         result.cost
           ? h(PriceCards, {

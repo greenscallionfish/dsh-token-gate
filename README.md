@@ -158,8 +158,10 @@ node src/cli.js read .\spec.md --budget 1200
 | 类型 | 精度 | 依据 |
 |---|---|---|
 | 文本（md/txt/json/代码…） | 精确或 ±1% | 官方 tokenizer.json |
+| docx / pptx / xlsx / epub | **精确** | 自带 ZIP+XML 解析，抽出正文再计数 |
+| PDF（文本层） | **精确** | 解 FlateDecode + 提取 `Tj/TJ`；扫描件/嵌入字体会标「不可靠」 |
 | 图片（png/jpeg/gif/webp） | 估算 | 官方规则：缩放到 ≈1300×1300，单张上限 1024 token |
-| 二进制 / PDF / Office | 拒绝 | 需先走文档解析（官方 1.5 元/1000 页），再对抽出的文本计数 |
+| 音频 / 视频 | 粗估 | 读容器头得时长 → 语速估转写 token + ASR 费用（0.39 元/小时） |
 
 对应的本地接口是 `POST /plugins/dsh-token-gate/api/measure`（传 `base64` 或 `path`），同一台机器上任何脚本也能调：
 

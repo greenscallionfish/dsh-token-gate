@@ -10,6 +10,15 @@
     "windows": [["09:00", "12:00"], ["14:00", "18:00"]],
     "holidays": []
   },
+  "media": {
+    "note": "非文本媒体的计价与估算参数，来源：api-docs.deepseek.com（模型与价格 / OCR / 语音）。",
+    "asr_per_hour": { "list": 0.78, "discount": 0.39 },
+    "document_parsing_per_1000_pages": 1.5,
+    "tts_per_10k_chars": 3.0,
+    "speech_chars_per_second": 3,
+    "video_keyframes_per_minute": 6,
+    "video_tokens_per_frame": 512
+  },
   "models": {
     "deepseek-flash": {
       "label": "DeepSeek-V4.1-Flash-1017",
