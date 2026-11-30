@@ -142,6 +142,25 @@ node src/cli.js read .\spec.md --budget 1200
 
 保守起见只做整段精确比对，不做模糊相似度——宁可漏报，也不把不同的内容说成重复。
 
+## 上传即测算
+
+左侧栏「Token 用量」面板里可以直接拖一个文件进来，立刻得到：token 数、三档费用、
+"建议只读哪几行"、重复内容占比。**文件只在本机内存里处理，不上传、不落盘。**
+
+| 类型 | 精度 | 依据 |
+|---|---|---|
+| 文本（md/txt/json/代码…） | 精确 | 官方 tokenizer.json 逐 token 计数 |
+| 图片（png/jpeg/gif/webp） | 估算 | 官方规则：缩放到 ≈1300×1300，单张上限 1024 token |
+| 二进制 / PDF / Office | 拒绝 | 需先走文档解析（官方 1.5 元/1000 页），再对抽出的文本计数 |
+
+对应的本地接口是 `POST /plugins/dsh-token-gate/api/measure`，同一台机器上任何脚本也能调：
+
+```powershell
+curl.exe -X POST http://127.0.0.1:3505/plugins/dsh-token-gate/api/measure `
+  -H "content-type: application/json" `
+  -d "{\"name\":\"a.md\",\"base64\":\"<base64>\"}"
+```
+
 ## 为什么是「三档报价」
 
 同一份文本，费用完全取决于两件事：**当时是不是高峰**、**这份内容会不会一直躺在上下文里**。

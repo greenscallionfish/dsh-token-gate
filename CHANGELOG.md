@@ -4,6 +4,24 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] — 2026-11-30
+
+### Added
+
+- **上传即测算**：`Token 用量` 面板里可以拖入或选择一个文件，立刻得到 token 数、三档费用、
+  分段行号建议与重复内容占比。文件只在本机内存里处理，不上传、不落盘。
+- `POST /plugins/dsh-token-gate/api/measure`：文本走官方 tokenizer 精确计数；
+  图片按官方缩放规则（≈1300×1300、单张上限 1024 token）估算并读取真实像素尺寸；
+  二进制内容明确拒绝并提示先做文档解析。
+- 图片尺寸解析支持 PNG / JPEG / GIF / WebP，纯手写头部解析，无依赖、不解码像素。
+
+### Roadmap
+
+- PDF / Office：需先经文档解析（官方按 1.5 元/1000 页计费），再对抽出的文本计数。
+- 音频：ASR 计费（0.39 元/小时）后再对转写文本计数。
+- 视频：抽帧数 × 单帧图片 token，叠加 ASR 转写。
+- 读取闸门扩展到 `read_image` 与附件上传路径。
+
 ## [0.5.0] — 2026-11-30
 
 ### Added

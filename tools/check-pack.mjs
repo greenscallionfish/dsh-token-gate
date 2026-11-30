@@ -74,6 +74,12 @@ for (const file of shipped) {
   if (result.status !== 0) problems.push(`语法错误: ${file}`);
 }
 
+// A UTF-8 BOM breaks JSON.parse and can slip in from a text editor: catch it here.
+for (const file of [...shipped, "package.json", "cordis.patch.yml", ...fs.readdirSync(path.join(root, "data")).filter((f) => f.endsWith(".json")).map((f) => `data/${f}`)]) {
+  const buf = fs.readFileSync(path.join(root, file));
+  if (buf[0] === 0xef && buf[1] === 0xbb && buf[2] === 0xbf) problems.push(`文件带 UTF-8 BOM: ${file}`);
+}
+
 if (problems.length) {
   console.error("\n发现 %d 个问题:", problems.length);
   for (const problem of problems) console.error(`  ✗ ${problem}`);

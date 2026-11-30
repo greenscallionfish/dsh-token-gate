@@ -6,7 +6,7 @@ import fs from "node:fs";
 import path from "node:path";
 import { Tokenizer } from "./tokenizer.js";
 import { loadPrices, defaultModel, quote, formatMoney, priceWarning, isPeak } from "./pricing.js";
-import { readTextFile, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
+import { readTextFile, decodeBuffer, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
 import { num, pct } from "./report.js";
 import { findDuplicates } from "./duplicates.js";
 import { planRead } from "./planner.js";
@@ -362,6 +362,142 @@ export function recordGate({ path: filePath, tokens = 0, chars = 0, cost = 0, ve
   } catch {
     /* the gate must never fail because the ledger is unwritable */
   }
+}
+
+// --- media estimation -------------------------------------------------------
+
+/** Official DeepSeek vision limits: every image is rescaled to ≈1300×1300 px, cap 1024 tokens. */
+const IMAGE_MAX_TOKENS = 1024;
+const IMAGE_MIN_PIXELS = 544 * 544;
+const IMAGE_MAX_PIXELS = 1300 * 1300;
+const PIXELS_PER_TOKEN = Math.round(IMAGE_MAX_PIXELS / IMAGE_MAX_TOKENS); // ≈1650
+
+/** Read pixel dimensions straight from the file header (no decoder, no dependency). */
+export function imageDimensions(buf) {
+  if (buf.length > 24 && buf[0] === 0x89 && buf[1] === 0x50 && buf[2] === 0x4e && buf[3] === 0x47) {
+    return { format: "png", width: buf.readUInt32BE(16), height: buf.readUInt32BE(20) };
+  }
+  if (buf.length > 10 && buf.toString("ascii", 0, 3) === "GIF") {
+    return { format: "gif", width: buf.readUInt16LE(6), height: buf.readUInt16LE(8) };
+  }
+  if (buf.length > 30 && buf.toString("ascii", 0, 4) === "RIFF" && buf.toString("ascii", 8, 12) === "WEBP") {
+    const chunk = buf.toString("ascii", 12, 16);
+    if (chunk === "VP8X") {
+      return { format: "webp", width: buf.readUIntLE(24, 3) + 1, height: buf.readUIntLE(27, 3) + 1 };
+    }
+    if (chunk === "VP8 ") {
+      return { format: "webp", width: buf.readUInt16LE(26) & 0x3fff, height: buf.readUInt16LE(28) & 0x3fff };
+    }
+    if (chunk === "VP8L" && buf.length > 25) {
+      const bits = buf.readUInt32LE(21);
+      return { format: "webp", width: (bits & 0x3fff) + 1, height: ((bits >> 14) & 0x3fff) + 1 };
+    }
+  }
+  if (buf.length > 4 && buf[0] === 0xff && buf[1] === 0xd8) {
+    let offset = 2;
+    while (offset < buf.length - 9) {
+      if (buf[offset] !== 0xff) {
+        offset++;
+        continue;
+      }
+      const marker = buf[offset + 1];
+      const length = buf.readUInt16BE(offset + 2);
+      if (marker >= 0xc0 && marker <= 0xc3) {
+        return { format: "jpeg", height: buf.readUInt16BE(offset + 5), width: buf.readUInt16BE(offset + 7) };
+      }
+      offset += 2 + length;
+    }
+  }
+  return null;
+}
+
+/**
+ * Token estimate for one image.
+ * The published rule is a rescale to ≈1300×1300 with a hard cap of 1024 tokens; the
+ * exact pixels-per-token curve is not documented, so this is an estimate, not a truth.
+ */
+export function estimateImageTokens({ width, height }) {
+  const pixels = Math.max(1, width * height);
+  const scaled = Math.min(Math.max(pixels, IMAGE_MIN_PIXELS), IMAGE_MAX_PIXELS);
+  const tokens = Math.min(IMAGE_MAX_TOKENS, Math.max(1, Math.ceil(scaled / PIXELS_PER_TOKEN)));
+  return { tokens, pixels, scaledPixels: scaled, capped: scaled >= IMAGE_MAX_PIXELS };
+}
+
+/**
+ * Measure an uploaded blob: text goes through the real tokenizer and planner,
+ * images are estimated from pixel dimensions.
+ * @param {{name?: string, mime?: string, base64: string}} upload
+ */
+export function measureUpload(upload, { model = null, turns = 20, date = new Date(), budget = 8000 } = {}) {
+  const buf = Buffer.from(String(upload?.base64 ?? ""), "base64");
+  const name = String(upload?.name ?? "upload");
+  const prices = loadPrices(PRICES_FILE);
+  const resolvedModel = model ?? defaultModel(prices);
+
+  if (!buf.length) throw new Error("上传内容为空");
+
+  const dimensions = imageDimensions(buf);
+  if (dimensions) {
+    const estimate = estimateImageTokens(dimensions);
+    const cost = quote(prices, { model: resolvedModel, tokens: estimate.tokens, turns, date });
+    return {
+      kind: "image",
+      name,
+      bytes: buf.length,
+      format: dimensions.format,
+      width: dimensions.width,
+      height: dimensions.height,
+      tokens: estimate.tokens,
+      tokens_capped: estimate.capped,
+      estimate_note: "按官方缩放规则（≈1300×1300、单张上限 1024 token）估算，非逐像素精确值",
+      cost,
+    };
+  }
+
+  const decoded = decodeBuffer(buf);
+  if (decoded.binary) {
+    const dimsless = { kind: "binary", name, bytes: buf.length, tokens: 0 };
+    return {
+      ...dimsless,
+      estimate_note: "二进制内容无法计数；PDF/Office 请先用文档解析转换后再测",
+    };
+  }
+
+  const tk = getTokenizer();
+  const sections = buildSections(decoded.text, tk, { window: 3000, keep: 200 });
+  const tokens = sections.total;
+  const cost = quote(prices, { model: resolvedModel, tokens, turns, date });
+  const duplicates = findDuplicates(decoded.text, tk, { totalTokens: tokens });
+  const plan = planRead({
+    sections: sections.sections,
+    totalTokens: tokens,
+    budget,
+    mode: "value",
+    duplicates,
+  });
+
+  return {
+    kind: "text",
+    name,
+    bytes: buf.length,
+    encoding: decoded.encoding,
+    chars: decoded.text.length,
+    lines: decoded.text.split(/\r\n|\n|\r/).length,
+    tok_per_char: tokens / Math.max(decoded.text.length, 1),
+    tokens,
+    cost,
+    duplicates,
+    plan,
+    sections: sections.sections.slice(0, 10).map(({ index, kind, title, start_line, end_line, tokens: sectionTokens, share }) => ({
+      index,
+      kind,
+      title,
+      start_line,
+      end_line,
+      tokens: sectionTokens,
+      share,
+    })),
+  };
 }
 
 /**

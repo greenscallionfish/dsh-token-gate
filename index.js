@@ -231,6 +231,48 @@ export function apply(ctx, config = {}) {
         },
       }),
     )
+
+    // Measure an uploaded file: the panel drops a document here, nothing touches disk.
+    webCtx.effect(() =>
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: '/plugins/dsh-token-gate/api/measure',
+        async handler(req, res) {
+          const json = (status, body) => {
+            res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+            res.end(JSON.stringify(body))
+          }
+          if (req.method !== 'POST') return json(405, { error: 'POST only' })
+
+          const chunks = []
+          let size = 0
+          for await (const chunk of req) {
+            size += chunk.length
+            if (size > 24 * 1024 * 1024) return json(413, { error: '上传内容超过 24MB' })
+            chunks.push(chunk)
+          }
+
+          let payload
+          try {
+            payload = JSON.parse(Buffer.concat(chunks).toString('utf8'))
+          } catch {
+            return json(400, { error: '请求体不是合法 JSON' })
+          }
+
+          try {
+            const api = await loadApi(defaults)
+            const result = api.measureUpload(payload, {
+              model: defaults.defaultModel,
+              turns: defaults.turns,
+              budget: Number(payload?.budget ?? 8000),
+            })
+            return json(200, result)
+          } catch (error) {
+            return json(500, { error: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
   })
 
   // Read gate: measure a file before the `read` tool pulls it into context, and above

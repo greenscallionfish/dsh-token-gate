@@ -14,7 +14,7 @@ window.__ModuleLoader__.load({
   factory(require) {
     const React = require('react');
     const h = React.createElement;
-    const { useState, useEffect, useCallback } = React;
+    const { useState, useEffect, useCallback, useRef } = React;
 
     const ENDPOINT = '/plugins/dsh-token-gate/api/summary';
     const REFRESH_MS = 15000;
@@ -241,6 +241,150 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function UploadCard() {
+      const [busy, setBusy] = useState(false);
+      const [result, setResult] = useState(null);
+      const [error, setError] = useState(null);
+      const [dragging, setDragging] = useState(false);
+      const inputRef = useRef(null);
+
+      const measure = useCallback(async (file) => {
+        setBusy(true);
+        setError(null);
+        try {
+          const base64 = await new Promise((resolve, reject) => {
+            const reader = new FileReader();
+            reader.onload = () => resolve(String(reader.result).replace(/^data:[^;]+;base64,/, ''));
+            reader.onerror = () => reject(new Error('读取文件失败'));
+            reader.readAsDataURL(file);
+          });
+          const response = await fetch('/plugins/dsh-token-gate/api/measure', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ name: file.name, mime: file.type, base64 }),
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+          setResult(body);
+        } catch (cause) {
+          setResult(null);
+          setError(String(cause?.message ?? cause));
+        } finally {
+          setBusy(false);
+        }
+      }, []);
+
+      const zone = {
+        border: `1px dashed ${dragging ? 'var(--dsw-alias-accent, #4a7cf7)' : 'var(--dsw-alias-border-subtle, rgba(128,128,128,0.45))'}`,
+        borderRadius: 11,
+        padding: '18px 16px',
+        marginTop: 14,
+        textAlign: 'center',
+        cursor: 'pointer',
+        background: dragging ? 'var(--dsw-alias-bg-secondary, rgba(74,124,247,0.08))' : 'transparent',
+        fontSize: 12,
+        opacity: busy ? 0.6 : 1,
+      };
+
+      return h(
+        'div',
+        null,
+        h(
+          'div',
+          {
+            style: zone,
+            role: 'button',
+            tabIndex: 0,
+            onClick: () => inputRef.current?.click(),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter' || event.key === ' ') inputRef.current?.click();
+            },
+            onDragOver: (event) => {
+              event.preventDefault();
+              setDragging(true);
+            },
+            onDragLeave: () => setDragging(false),
+            onDrop: (event) => {
+              event.preventDefault();
+              setDragging(false);
+              const file = event.dataTransfer?.files?.[0];
+              if (file) measure(file);
+            },
+          },
+          h('input', {
+            ref: inputRef,
+            type: 'file',
+            style: { display: 'none' },
+            onChange: (event) => {
+              const file = event.target.files?.[0];
+              if (file) measure(file);
+              event.target.value = '';
+            },
+          }),
+          h('div', { style: { fontWeight: 600, marginBottom: 4 } }, busy ? '正在测算…' : '拖一个文件进来，先看要花多少 token'),
+          h(
+            'div',
+            { style: { opacity: 0.6 } },
+            '文本走官方 tokenizer 精确计数；图片按官方缩放规则估算（单张上限 1024 token）。文件不上传、只在本机计算。',
+          ),
+        ),
+        error ? h('div', { style: { ...t.error, marginTop: 10 } }, `测算失败：${error}`) : null,
+        result ? h(UploadResult, { result }) : null,
+      );
+    }
+
+    function UploadResult({ result }) {
+      if (result.kind === 'binary') {
+        return h(
+          'div',
+          { style: { ...t.card, marginTop: 10 } },
+          h('div', { style: t.cardLabel }, result.name),
+          h('div', null, '二进制内容无法直接计数。'),
+          h('div', { style: t.note }, result.estimate_note ?? ''),
+        );
+      }
+
+      const isImage = result.kind === 'image';
+      const tokens = result.tokens;
+      const ranges = result.plan?.ranges?.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join('、');
+
+      return h(
+        'div',
+        { style: { ...t.card, marginTop: 10 } },
+        h('div', { style: t.cardLabel }, result.name),
+        h('div', { style: { ...t.big, fontSize: 30 } }, num(tokens), h('span', { style: t.bigUnit }, 'tokens')),
+        h(
+          'div',
+          { style: t.heroMeta },
+          isImage
+            ? h('span', null, `${result.width}×${result.height} ${result.format} · 上限 1024 token${result.tokens_capped ? '（已触顶）' : ''}`)
+            : h('span', null, `${num(result.chars)} 字符 · ${result.lines} 行 · ${result.tok_per_char.toFixed(2)} 字符/token`),
+          result.duplicates?.redundantRatio
+            ? h('span', null, `重复 ${(result.duplicates.redundantRatio * 100).toFixed(0)}%（冗余 ${num(result.duplicates.redundantTokens)} token）`)
+            : null,
+        ),
+        isImage
+          ? h('div', { style: t.note }, result.estimate_note)
+          : h(
+              'div',
+              { style: { marginTop: 8, fontSize: 12 } },
+              ranges
+                ? h('div', null, `建议只读：行 ${ranges}（${num(result.plan.picked_tokens)} token，占 ${(result.plan.coverage * 100).toFixed(0)}%，省 ${num(result.plan.saved_tokens)}）`)
+                : null,
+            ),
+        result.cost
+          ? h(PriceCards, {
+              data: {
+                models: { [result.cost.model]: { cache_miss: { off_peak: result.cost.unit.miss, peak: result.cost.unit.miss }, cache_hit: { off_peak: result.cost.unit.hit, peak: result.cost.unit.hit }, output: { off_peak: result.cost.unit.out, peak: result.cost.unit.out } } },
+                window: result.cost.window,
+                model: result.cost.model,
+              },
+              tokens,
+            })
+          : null,
+      );
+    }
+
     function TokenGatePanel() {
       const { data, error, loading, reload } = useSummary();
 
@@ -297,6 +441,8 @@ window.__ModuleLoader__.load({
             last?.verdict ? h('span', { style: t.pill(last.verdict) }, last.verdict) : null,
           ),
         ),
+
+        h(UploadCard, null),
 
         h('div', { style: t.sectionTitle }, '费用估算（按最近一次测量的 token 数）'),
         h(PriceCards, { data, tokens }),
