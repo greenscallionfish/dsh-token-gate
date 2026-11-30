@@ -104,9 +104,11 @@ export function quote(
   };
 }
 
+const SYMBOLS = { CNY: "¥", USD: "$", EUR: "€", JPY: "¥" };
+
 export function formatMoney(v, currency = "CNY") {
   if (!Number.isFinite(v)) return "-";
-  const sym = currency === "CNY" ? "¥" : "";
+  const sym = SYMBOLS[currency] ?? "";
   if (v === 0) return `${sym}0`;
   if (v < 0.0001) return `<${sym}0.0001`;
   if (v < 0.01) return `${sym}${Number(v.toPrecision(2))}`;

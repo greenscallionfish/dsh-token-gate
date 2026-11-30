@@ -5,6 +5,9 @@
 // process whose stdio is piped.
 
 import { existsSync, statSync } from 'node:fs'
+import { createWriteStream } from 'node:fs'
+import { once } from 'node:events'
+import { tmpdir } from 'node:os'
 import { createRequire } from 'node:module'
 import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
@@ -63,7 +66,12 @@ async function resolveDefineTool() {
   throw new Error(`token-gate-tool: cannot resolve @deepseek-ai/dsh-tools (${attempts.join(' | ') || 'no anchors'})`)
 }
 
-const defineTool = await resolveDefineTool()
+const defineTool = await resolveDefineTool().catch((error) => {
+  // Outside a DSH host (unit tests, bare node) the package is absent. The tool object is
+  // still usable as a plain descriptor, so degrade instead of crashing the whole bundle.
+  if (process.env.TOKENGATE_STRICT_IMPORT) throw error
+  return (config) => config
+})
 
 let apiModule = null
 
@@ -322,15 +330,131 @@ export function apply(ctx, config = {}) {
         },
       }),
     )
-  })
 
-  // Read gate: measure a file before the `read` tool pulls it into context, and above
+    // Streaming upload: the browser sends the file as a raw body and we spool it to a
+    // temp file, so a gigabyte-scale document never has to fit in the renderer's memory.
+    webCtx.effect(() =>
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: '/plugins/dsh-token-gate/api/measure-stream',
+        async handler(req, res) {
+          const json = (status, body) => {
+            if (res.headersSent) return res.end()
+            res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+            res.end(JSON.stringify(body))
+          }
+          if (req.method !== 'POST') return json(405, { error: 'POST only' })
+          if (rejectCrossSite(req.headers)) return json(403, { error: '拒绝跨站请求' })
+
+          const name = decodeURIComponent(String(req.headers['x-tg-name'] ?? 'upload'))
+          const mode = String(req.headers['x-tg-mode'] ?? 'auto')
+
+          // Reject on the declared length first: waiting until the bytes arrive means the
+          // client uploads gigabytes before it ever sees an error.
+          const MAX_UPLOAD = 2 * 1024 * 1024 * 1024
+          const declared = Number(req.headers['content-length'] ?? 0)
+          if (declared > MAX_UPLOAD) {
+            req.destroy()
+            return json(413, { error: `文件 ${(declared / 1024 / 1024 / 1024).toFixed(1)}GB 超过 2GB 上限，请先拆分或压缩` })
+          }
+
+          const temp = join(tmpdir(), `tokengate-${process.pid}-${Date.now()}-${Math.random().toString(36).slice(2)}`)
+          const out = createWriteStream(temp)
+          let bytes = 0
+
+          try {
+            for await (const chunk of req) {
+              bytes += chunk.length
+              if (bytes > MAX_UPLOAD) {
+                try {
+                  out.destroy()
+                } catch {
+                  /* already closed */
+                }
+                json(413, { error: '文件超过 2GB 上限，请先拆分或压缩' })
+                req.destroy()
+                return
+              }
+              if (!out.write(chunk)) await once(out, 'drain')
+            }
+            await new Promise((resolve, reject) => out.end((error) => (error ? reject(error) : resolve())))
+
+            const api = await loadApi(defaults)
+            const result = await api.measureAnyPath(temp, {
+              name,
+              mode,
+              model: defaults.defaultModel,
+              turns: defaults.turns,
+            })
+            return json(200, { ...result, upload_bytes: bytes })
+          } catch (error) {
+            try {
+              out.destroy()
+            } catch {
+              /* already closed */
+            }
+            return json(500, { error: String(error?.message ?? error) })
+          } finally {
+            try {
+              await (await import('node:fs')).promises.unlink(temp)
+            } catch {
+              /* temp file may already be gone */
+            }
+          }
+        },
+      }),
+    )
+    // Thresholds: read and write the user's own limits.json.
+    webCtx.effect(() =>
+      webCtx.webServer.register({
+        kind: 'exact',
+        path: '/plugins/dsh-token-gate/api/limits',
+        async handler(req, res) {
+          const json = (status, body) => {
+            if (res.headersSent) return res.end()
+            res.writeHead(status, { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' })
+            res.end(JSON.stringify(body))
+          }
+          if (rejectCrossSite(req.headers)) return json(403, { error: '拒绝跨站请求' })
+
+          const api = await loadApi(defaults)
+          if (req.method === 'GET') {
+            const limits = api.loadLimits()
+            return json(200, limits)
+          }
+          if (req.method !== 'POST') return json(405, { error: 'GET or POST only' })
+
+          const chunks = []
+          for await (const chunk of req) chunks.push(chunk)
+          let payload
+          try {
+            payload = JSON.parse(Buffer.concat(chunks).toString('utf8') || '{}')
+          } catch {
+            return json(400, { error: '请求体不是合法 JSON' })
+          }
+
+          try {
+            const saved = api.saveLimits({
+              profile: payload.profile ?? null,
+              warn_tokens: payload.warn_tokens ?? null,
+              block_tokens: payload.block_tokens ?? null,
+              cost_warn: payload.cost_warn ?? null,
+              cost_block: payload.cost_block ?? null,
+            })
+            return json(200, saved)
+          } catch (error) {
+            return json(400, { error: String(error?.message ?? error) })
+          }
+        },
+      }),
+    )
+  })
   // the warning threshold let the harness ask the user. Deny only above the hard cap.
   const askedOnce = new Map()
   const measured = new Map()
   const CACHE_MS = 5 * 60 * 1000
 
-  async function measureForGate(api, target, warn) {
+  async function measureForGate(api, target, warn, model) {
     let stat
     try {
       stat = statSync(target)
@@ -341,15 +465,16 @@ export function apply(ctx, config = {}) {
     // Below this size the file cannot reach the warning threshold (~3 bytes per token).
     if (stat.size < warn * 3) return null
 
+    const key = `${target}|${model}`
     const stamp = `${stat.size}:${stat.mtimeMs}`
-    const cached = measured.get(target)
+    const cached = measured.get(key)
     if (cached && cached.stamp === stamp && Date.now() - cached.at < CACHE_MS) return cached
 
     // measureFile streams (or samples above 8MB); it never loads the whole file.
-    const fresh = await api.measureFile(target, { mode: 'auto', model: defaults.defaultModel, turns: defaults.turns })
+    const fresh = await api.measureFile(target, { mode: 'auto', model, turns: defaults.turns })
     if (!fresh) return null
     const record = { ...fresh, stamp, at: Date.now() }
-    measured.set(target, record)
+    measured.set(key, record)
     if (measured.size > 200) measured.delete(measured.keys().next().value)
     return record
   }
@@ -364,30 +489,58 @@ export function apply(ctx, config = {}) {
     const api = await loadApi(defaults)
     const limits = api.loadLimits()
     const profile = limits.profiles?.[limits.profile ?? 'default'] ?? limits.profiles?.default ?? {}
-    const warn = Number(config.warnTokens ?? profile.warn_tokens ?? 8000)
-    const block = Number(config.blockTokens ?? profile.block_tokens ?? 200000)
+    // A limits.json the user created wins over the bundle config, so editing thresholds
+    // in the panel actually changes behaviour.
+    const userOwned = limits.source === 'user'
+    const warn = Number(userOwned ? profile.warn_tokens ?? 8000 : config.warnTokens ?? profile.warn_tokens ?? 8000)
+    const block = Number(userOwned ? profile.block_tokens ?? 200000 : config.blockTokens ?? profile.block_tokens ?? 200000)
+    // Money thresholds are optional: unset means "only tokens decide".
+    const pickCost = (key, fallback) => {
+      const raw = userOwned ? profile[key] : config[key] ?? profile[key]
+      return raw == null || raw === '' ? null : Number(raw)
+    }
+    const costWarn = pickCost('cost_warn', null)
+    const costBlock = pickCost('cost_block', null)
 
-    const hit = await measureForGate(api, target, warn)
-    if (!hit || hit.tokens < warn) return next()
+    // Price with the model the session is actually using, not a configured default.
+    const selection = exec.agent?.modelSelection
+    const sessionModel =
+      typeof selection === 'string' ? selection : selection?.model ?? selection?.current?.model ?? null
+    const model = api.resolveModelKey(sessionModel) ?? defaults.defaultModel
+
+    const hit = await measureForGate(api, target, warn, model)
+    if (!hit) return next()
     if (exec.signal?.aborted) return next()
 
     const costs = hit.cost?.costs ?? {}
+    const spend = Number(costs.read_cache_miss ?? 0)
     const money = (value) =>
       typeof value === 'number' ? (value < 0.01 ? `¥${Number(value.toPrecision(2))}` : `¥${value.toFixed(2)}`) : '¥?'
     const name = hit.name ?? basename(hit.path)
 
-    if (hit.tokens >= block) {
+    // Either scale can trip the gate: some teams budget tokens, others budget money.
+    const overBlockTokens = hit.tokens >= block
+    const overBlockCost = costBlock != null && spend >= costBlock
+    const overWarnTokens = hit.tokens >= warn
+    const overWarnCost = costWarn != null && spend >= costWarn
+
+    if (!overBlockTokens && !overBlockCost && !overWarnTokens && !overWarnCost) return next()
+
+    if (overBlockTokens || overBlockCost) {
+      const why = overBlockTokens
+        ? `约 ${hit.tokens.toLocaleString('en-US')} token，超过硬阈值 ${block.toLocaleString('en-US')}`
+        : `首次读取约 ${money(spend)}，超过花费硬阈值 ${money(costBlock)}`
       api.recordGate({
         path: hit.path,
         tokens: hit.tokens,
         chars: hit.chars,
-        cost: costs.realistic_total ?? 0,
+        cost: spend,
         verdict: 'block',
-        reason: 'over block threshold',
+        reason: overBlockTokens ? 'over token block threshold' : 'over cost block threshold',
       })
       return {
         kind: 'deny',
-        reason: `token-gate 拦下 ${name}：约 ${hit.tokens.toLocaleString('en-US')} token，超过硬阈值 ${block.toLocaleString('en-US')}。请用 tokengate plan "${hit.path}" --budget 8000 拿到分段计划，只读需要的行。`,
+        reason: `token-gate 拦下 ${name}：${why}。请用 tokengate plan "${hit.path}" --budget 8000 拿到分段计划，只读需要的行。`,
       }
     }
 
@@ -397,21 +550,22 @@ export function apply(ctx, config = {}) {
     askedOnce.set(dedupe, Date.now())
     if (askedOnce.size > 500) askedOnce.delete(askedOnce.keys().next().value)
 
+    const trigger = overWarnCost && !overWarnTokens ? '花费' : overWarnTokens && !overWarnCost ? 'token' : 'token 与花费'
     api.recordGate({
       path: hit.path,
       tokens: hit.tokens,
       chars: hit.chars,
-      cost: costs.realistic_total ?? 0,
+      cost: spend,
       verdict: 'warn',
-      reason: 'over warn threshold',
+      reason: `over ${trigger} warn threshold`,
     })
 
-    const reason = `读取 ${name} 约 ${hit.tokens.toLocaleString('en-US')} token（首次约 ${money(costs.read_cache_miss)}，携带 ${hit.cost?.turns ?? defaults.turns} 轮约 ${money(costs.realistic_total)}）。是否继续读取？`
+    const reason = `读取 ${name} 约 ${hit.tokens.toLocaleString('en-US')} token / 首次约 ${money(spend)}（${hit.cost?.label ?? model} · ${hit.cost?.window === 'peak' ? '高峰' : '空闲'}，携带 ${hit.cost?.turns ?? defaults.turns} 轮约 ${money(costs.realistic_total)}）。是否继续读取？`
     return {
       kind: 'ask',
       reason,
       displayReason: {
-        en: `Read ${name}? about ${hit.tokens.toLocaleString('en-US')} tokens, ~${money(costs.read_cache_miss)} for the first read.`,
+        en: `Read ${name}? about ${hit.tokens.toLocaleString('en-US')} tokens, ~${money(spend)} for the first read.`,
         zh: reason,
       },
     }

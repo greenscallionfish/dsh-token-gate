@@ -152,8 +152,11 @@ node src/cli.js read .\spec.md --budget 1200
 | 输入 | 策略 | 实测 |
 |---|---|---|
 | ≤ 8 MB | 流式精确计数（不整文件读入内存） | 2,791 token，毫秒级 |
-| > 8 MB（上传或路径） | 32 个均匀窗口采样外推 | 118 MB → 1.2 秒，与精确值差 0.002% |
+| > 8 MB（上传或路径） | 32 个均匀窗口采样外推 | 50.8 MB → 15.2 M token，1.2 秒 |
 | 任意大小（路径模式） | 可强制精确（流式，慢但准） | 118 MB 精确约 12 秒 |
+
+**上传不再受内存限制**：≤16MB 走普通上传；更大的文件由浏览器直接以字节流发送
+（`POST /api/measure-stream`），宿主流式落盘再测量，上限 2GB，渲染进程全程不持有整个文件。
 
 | 类型 | 精度 | 依据 |
 |---|---|---|
@@ -170,6 +173,33 @@ curl.exe -X POST http://127.0.0.1:3505/plugins/dsh-token-gate/api/measure `
   -H "content-type: application/json" `
   -d '{\"path\":\"D:\\\\docs\\\\big.txt\",\"mode\":\"auto\"}'
 ```
+
+## 阈值怎么改
+
+三条路，随便挑一条：
+
+1. **面板里改**：左侧栏「Token 测量预警」→ 展开「阈值设置」→ 填 token 与花费阈值 → 保存（立即生效）
+2. **命令行改**：
+   ```powershell
+   node src/cli.js limits                                   # 看当前值 + 来源
+   node src/cli.js limits --warn 8000 --block 200000         # 只按 token
+   node src/cli.js limits --warn 8000 --block 200000 --cost-warn 0.05 --cost-block 0.5
+   node src/cli.js limits --cost-warn 0                     # 关闭花费阈值
+   node src/cli.js limits --profile chat --warn 4000 --block 30000
+   ```
+3. **手改文件**：`%LOCALAPPDATA%\token-gate\limits.json`（结构同 `data/limits.json`）
+
+**两套阈值并存，任一条越线都会触发**：
+
+| 维度 | 看什么 | 举例 |
+|---|---|---|
+| token | 整份文件的 token 数 | 超过 8,000 → 弹确认；超过 200,000 → 拒绝 |
+| 花费 | 「首次读取」的预估金额（按当前会话模型与时段） | 超过 ¥0.05 → 弹确认；超过 ¥0.5 → 拒绝 |
+
+花费阈值留空或填 `0` 表示**不启用**，只看 token。
+
+**优先级**：用户目录的 `limits.json` > 插件配置 `cordis.patch.yml` 里的 `warnTokens`/`blockTokens` > 包内 `data/limits.json` > 内置默认。
+改一个档位不会清掉其它档位；写了非法值（比如 block < warn、花费硬阈值 < 预警线）会被拒绝并报错。
 
 ## 为什么是「三档报价」
 
@@ -317,6 +347,16 @@ Markdown 表格    118  64  64   +0  0.00%
 
 - 时间按北京时间判峰谷，节假日写进 `holidays`（当天全天算空闲）。
 - 当前表更新于 **2026-11-30**，来源见文件里的 `source`。
+- 面板里的「费用估算」是**全部模型 × 全部时段**的矩阵（flash / v4-pro × 空闲 / 高峰），
+  当前时段那一行会高亮。
+
+### 关于货币与第三方网关
+
+本工具的价格表来自 **DeepSeek 官方文档**，单位是**人民币（元）**。
+如果你通过 **OpenRouter** 等第三方网关调用，计费是网关自己的**美元**报价，可能还带加价——
+这时把 `data/prices.json` 的 `currency` 改成 `"USD"`，并把两份模型的价格换成网关的报价即可
+（面板会自动显示 `$`）。tokenizer 本身不受网关影响：它来自 DeepSeek 官方 CDN，
+第三方网关计费时用的也是同一个分词结果。
 
 ## 安装与分发
 

@@ -29,6 +29,7 @@ const HELP = `token-gate ${VERSION} — 读之前先知道要花多少钱
   tokengate info                        tokenizer 与配置自检信息
   tokengate tokenizer                   查看 tokenizer 状态（--force 重新下载并校验）
   tokengate check-update                检查官方词表与价格表是否已更新
+  tokengate limits                      查看/修改阈值（--warn 8000 --block 200000）
   tokengate calibrate                   用 DeepSeek API 校准本地计数（需 key；--extended 加对抗样本）
   tokengate selftest                    内置金标准自检
 
@@ -590,6 +591,61 @@ async function cmdCheckUpdate({ flags }) {
   return update.ok && !update.changed ? 0 : update.ok ? 1 : 2;
 }
 
+async function cmdLimits({ flags }) {
+  const { loadLimits, saveLimits } = await import("./api.js");
+
+  const hasWrite =
+    flags.warn != null || flags.block != null || flags["cost-warn"] != null || flags["cost-block"] != null;
+  if (hasWrite) {
+    const saved = saveLimits({
+      profile: flags.profile ? String(flags.profile) : null,
+      warn_tokens: flags.warn != null ? Number(flags.warn) : null,
+      block_tokens: flags.block != null ? Number(flags.block) : null,
+      cost_warn: flags["cost-warn"] != null ? Number(flags["cost-warn"]) : null,
+      cost_block: flags["cost-block"] != null ? Number(flags["cost-block"]) : null,
+    });
+    const key = saved.profile ?? "default";
+    const active = saved.profiles[key];
+    const cost = (value) => (value == null ? "不启用" : `¥${value}`);
+    if (flags.json) {
+      emitJSON({ schema: 1, saved: true, ...saved }, flags);
+    } else {
+      console.log(
+        `已保存到用户目录：预警 ${num(active.warn_tokens)} token / ${cost(active.cost_warn)} · 硬阈值 ${num(active.block_tokens)} token / ${cost(active.cost_block)}`,
+      );
+    }
+    return 0;
+  }
+
+  const limits = loadLimits(flags.limits ? path.resolve(String(flags.limits)) : null);
+  if (flags.json) {
+    emitJSON({ schema: 1, ...limits }, flags);
+    return 0;
+  }
+
+  const cost = (value) => (value == null ? "—" : `¥${value}`);
+  console.log(`来源: ${limits.source}${limits.source_path ? ` (${showPath(limits.source_path)})` : ""}`);
+  console.log("");
+  console.log(
+    table(
+      ["档位", "预警线", "硬阈值", "花费预警", "花费硬阈"],
+      Object.entries(limits.profiles ?? {}).map(([name, profile]) => [
+        name,
+        num(profile.warn_tokens ?? 0),
+        num(profile.block_tokens ?? 0),
+        cost(profile.cost_warn),
+        cost(profile.cost_block),
+      ]),
+      ["left", "right", "right", "right", "right"],
+    ),
+  );
+  console.log("");
+  console.log(`当前档位: ${limits.profile ?? "default"}`);
+  console.log("改阈值: tokengate limits --warn 8000 --block 200000 --cost-warn 0.05 --cost-block 0.5");
+  console.log("（也可以在上面板「阈值设置」里改；花费留空表示只看 token）");
+  return 0;
+}
+
 async function cmdStats({ flags }) {
   const ledgerFile = flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath();
   const entries = readLedger(ledgerFile);
@@ -760,6 +816,8 @@ async function main() {
       return cmdTokenizer({ flags });
     case "check-update":
       return cmdCheckUpdate({ flags });
+    case "limits":
+      return cmdLimits({ flags });
     case "calibrate":
       return cmdCalibrate({ flags });
     case "selftest":

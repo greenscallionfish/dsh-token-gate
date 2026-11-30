@@ -4,6 +4,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { fileURLToPath } from "node:url";
 import { Tokenizer } from "./tokenizer.js";
 import { loadPrices, defaultModel, quote, formatMoney, priceWarning, isPeak } from "./pricing.js";
 import { readTextFile, decodeBuffer, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
@@ -17,14 +18,14 @@ import { appendLedger, readLedger, summarize, todayBeijing } from "./ledger.js";
 import { resolveTokenizer, ensureTokenizer, verifyFile, TOKENIZER_URL, TOKENIZER_SHA256, checkTokenizerUpdate } from "./tokenizer-source.js";
 
 export { checkTokenizerUpdate };
-import { userPaths, userOverride } from "./paths.js";
+import { ensureDir, userPaths, userOverride } from "./paths.js";
 
 const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
 export const VERSION = pkg.version;
 
-/** Package defaults, overridable by same-named files in the user data directory. */
+/** Package defaults; a same-named file in the user data directory overrides them. */
 export const PRICES_FILE = userOverride(new URL("../data/prices.json", import.meta.url));
-export const LIMITS_FILE = userOverride(new URL("../data/limits.json", import.meta.url));
+export const LIMITS_FILE = new URL("../data/limits.json", import.meta.url);
 export const ledgerFile = () => userPaths().ledger;
 
 export const DATA = {
@@ -65,12 +66,80 @@ export function countText(text) {
   return getTokenizer().count(text);
 }
 
-export function loadLimits(file = LIMITS_FILE) {
-  try {
-    return JSON.parse(fs.readFileSync(file, "utf8"));
-  } catch {
-    return { profile: "default", profiles: { default: { warn_tokens: 20000, block_tokens: 200000 } } };
+/**
+ * Thresholds: the user's own limits.json wins over the packaged defaults, so the panel
+ * can edit them after installation (the package directory may be read-only).
+ */
+export function loadLimits(file = null) {
+  const candidates = [];
+  if (file) candidates.push({ path: file, source: "explicit" });
+  else {
+    candidates.push({ path: userPaths().limits, source: "user" });
+    candidates.push({ path: LIMITS_FILE, source: "package" });
   }
+
+  for (const candidate of candidates) {
+    try {
+      const parsed = JSON.parse(fs.readFileSync(candidate.path, "utf8"));
+      return {
+        ...parsed,
+        source: candidate.source,
+        source_path: typeof candidate.path === "string" ? candidate.path : fileURLToPath(candidate.path),
+      };
+    } catch {
+      /* try the next candidate */
+    }
+  }
+  return {
+    profile: "default",
+    profiles: { default: { warn_tokens: 20000, block_tokens: 200000 } },
+    source: "builtin",
+    source_path: null,
+  };
+}
+
+/** Persist thresholds into the user data directory and return the merged result. */
+export function saveLimits({ profile = null, warn_tokens = null, block_tokens = null, cost_warn = null, cost_block = null } = {}) {
+  const file = userPaths().limits;
+  // Start from what is currently effective, so saving one profile keeps the others.
+  const base = loadLimits();
+  const profiles = { ...(base.profiles ?? {}) };
+
+  const key = profile ?? base.profile ?? "default";
+  const existing = profiles[key] ?? {};
+  const warn = Number(warn_tokens ?? existing.warn_tokens ?? 20000);
+  const block = Number(block_tokens ?? existing.block_tokens ?? 200000);
+  if (!Number.isFinite(warn) || !Number.isFinite(block) || warn < 0 || block < warn) {
+    throw new Error("阈值不合法：warn 必须 >= 0，block 必须 >= warn");
+  }
+
+  // `null`/''/0 all mean "money thresholds off" — writing 0 would otherwise deny
+  // every read the moment it costs anything.
+  const asCost = (value, previous) => {
+    if (value === null || value === "") return null;
+    const parsed = Number(value);
+    if (!Number.isFinite(parsed) || parsed < 0) return previous ?? null;
+    return parsed > 0 ? parsed : null;
+  };
+  const cw = asCost(cost_warn, existing.cost_warn);
+  const cb = asCost(cost_block, existing.cost_block);
+  if (cw != null && cb != null && cb < cw) {
+    throw new Error("花费阈值不合法：硬阈值必须 >= 预警线");
+  }
+
+  profiles[key] = { warn_tokens: warn, block_tokens: block };
+  if (cw != null) profiles[key].cost_warn = cw;
+  if (cb != null) profiles[key].cost_block = cb;
+
+  const next = {
+    note: "由 token-gate 面板或 CLI 写入；优先级高于包内默认值",
+    profile: key,
+    profiles,
+  };
+
+  ensureDir(path.dirname(file));
+  fs.writeFileSync(file, `${JSON.stringify(next, null, 2)}\n`, "utf8");
+  return loadLimits();
 }
 
 /** Threshold + budget verdict. */
@@ -272,7 +341,7 @@ export function analyzeDirectoryPayload(target, ctx) {
  */
 export function measure(target, opts = {}) {
   const prices = loadPrices(PRICES_FILE);
-  const limits = loadLimits(LIMITS_FILE);
+  const limits = loadLimits();
   const ctx = {
     prices,
     limits,
@@ -328,6 +397,100 @@ export function recordEvent(kind, payload, extra = {}) {
     /* a read-only ledger must not break measurement */
   }
   return entry;
+}
+
+/**
+ * Measure any file that already exists on disk — the streaming upload path lands here.
+ * Text is streamed/sampled (no size limit); binary formats the extractors understand are
+ * read into memory, so they get a generous cap instead of "any size".
+ */
+export async function measureAnyPath(file, { name = null, model = null, turns = 20, date = new Date(), budget = 8000, mode = "auto" } = {}) {
+  const fs = await import("node:fs");
+  const stat = fs.statSync(file);
+  if (!stat.isFile()) throw new Error("不是普通文件");
+
+  const head = Buffer.alloc(Math.min(64 * 1024, Math.max(stat.size, 1)));
+  const fd = fs.openSync(file, "r");
+  try {
+    fs.readSync(fd, head, 0, head.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+
+  const kind = sniff(head);
+  const needsBytes = kind === "zip" || kind === "pdf" || kind === "audio" || kind === "video" || imageDimensions(head) !== null;
+
+  if (!needsBytes) {
+    // Text or unknown: stream it (sampled above 8MB) — works at any size.
+    const measured = await measureFile(file, { mode, model, turns, date });
+    return { ...measured, name: name ?? measured.name };
+  }
+
+  const MAX_IN_MEMORY = 512 * 1024 * 1024;
+  if (stat.size > MAX_IN_MEMORY) {
+    throw new Error("这个媒体文件超过 512MB，无法整体解析；请先拆分或用外部工具转换");
+  }
+  const buf = fs.readFileSync(file);
+  return measureBuffer(buf, name ?? path.basename(file), { model, turns, date, budget });
+}
+
+/**
+ * Measure an uploaded blob: text goes through the real tokenizer and planner,
+ * images are estimated from pixel dimensions.
+ * @param {{name?: string, mime?: string, base64: string}} upload
+ */
+export function measureUpload(upload, opts = {}) {
+  const buf = Buffer.from(String(upload?.base64 ?? ""), "base64");
+  return measureBuffer(buf, String(upload?.name ?? "upload"), opts);
+}
+
+/** Map a session's model id (e.g. "deepseek-v4-flash") onto a price-table key. */
+export function resolveModelKey(name) {
+  if (!name) return null;
+  const prices = loadPrices(PRICES_FILE);
+  const lower = String(name).trim().toLowerCase();
+  const keys = Object.keys(prices.models);
+
+  const normalize = (value) => String(value ?? "").trim().toLowerCase();
+  const exact = keys.find((key) => normalize(key) === lower);
+  if (exact) return exact;
+
+  // Declared aliases first: the docs still accept retired names like deepseek-v4-flash.
+  const aliased = keys.find((key) => (prices.models[key].aliases ?? []).some((alias) => normalize(alias) === lower));
+  if (aliased) return aliased;
+
+  return (
+    keys.find((key) => {
+      const label = normalize(prices.models[key].label);
+      return label === lower || label.includes(lower) || lower.includes(normalize(key));
+    }) ?? null
+  );
+}
+
+/**
+ * Every model × every price window for a given token count.
+ * The panel shows this so nobody has to guess which model or window applies.
+ */
+export function costMatrix(tokens, { turns = 20, date = new Date() } = {}) {
+  const prices = loadPrices(PRICES_FILE);
+  return Object.entries(prices.models).map(([name, spec]) => ({
+    model: name,
+    label: spec.label ?? name,
+    context: spec.context ?? null,
+    windows: ["off_peak", "peak"].map((window) => {
+      const miss = spec.cache_miss?.[window] ?? 0;
+      const hit = spec.cache_hit?.[window] ?? 0;
+      const first = (tokens / 1e6) * miss;
+      const resident = ((tokens * turns) / 1e6) * hit;
+      return {
+        window,
+        unit: { miss, hit, out: spec.output?.[window] ?? 0 },
+        first,
+        resident,
+        total: first + resident,
+      };
+    }),
+  }));
 }
 
 /** Cost already recorded for today (Beijing), used by budget checks. */
@@ -447,17 +610,31 @@ export function estimateImageTokens({ width, height }) {
 }
 
 /**
- * Measure an uploaded blob: text goes through the real tokenizer and planner,
- * images are estimated from pixel dimensions.
- * @param {{name?: string, mime?: string, base64: string}} upload
+ * Measure a blob: text goes through the real tokenizer and planner, images are
+ * estimated from pixel dimensions, office/pdf are extracted first.
+ * @param {Buffer} buf
  */
-export function measureUpload(upload, { model = null, turns = 20, date = new Date(), budget = 8000 } = {}) {
-  const buf = Buffer.from(String(upload?.base64 ?? ""), "base64");
-  const name = String(upload?.name ?? "upload");
+export function measureBuffer(buf, name = "upload", { model = null, turns = 20, date = new Date(), budget = 8000 } = {}) {
   const prices = loadPrices(PRICES_FILE);
   const resolvedModel = model ?? defaultModel(prices);
 
-  if (!buf.length) throw new Error("上传内容为空");
+  if (!buf.length) {
+    // An empty file is a legitimate answer, not an error.
+    return {
+      kind: "empty",
+      mode: "exact",
+      confidence: "exact",
+      name,
+      bytes: 0,
+      size_human: "0 B",
+      tokens: 0,
+      chars: 0,
+      lines: 0,
+      tok_per_char: 0,
+      cost: quote(prices, { model: resolvedModel, tokens: 0, turns, date }),
+      estimate_note: "空文件：没有任何内容可读，token 为 0",
+    };
+  }
 
   // --- media pipeline: extract text (or duration) first, then price it ---
   const media = prices.media ?? {};
@@ -716,6 +893,27 @@ export async function measureFile(file, { mode = "auto", model = null, turns = 2
   const stat = fs.statSync(file);
   if (!stat.isFile()) throw new Error("不是普通文件");
 
+  if (stat.size === 0) {
+    const prices = loadPrices(PRICES_FILE);
+    const resolved = model ?? defaultModel(prices);
+    return {
+      kind: "empty",
+      mode: "exact",
+      confidence: "exact",
+      name: path.basename(file),
+      path: path.resolve(file),
+      bytes: 0,
+      size_human: "0 B",
+      tokens: 0,
+      chars: 0,
+      lines: 0,
+      tok_per_char: 0,
+      took_ms: 0,
+      cost: quote(prices, { model: resolved, tokens: 0, turns, date }),
+      estimate_note: "空文件：没有任何内容可读，token 为 0",
+    };
+  }
+
   // Binary sniff on the head only: never load the body just to decide it is not text.
   const fd = fs.openSync(file, "r");
   const head = Buffer.alloc(Math.min(8192, stat.size));
@@ -773,7 +971,7 @@ export async function measureFile(file, { mode = "auto", model = null, turns = 2
  */
 function computeSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } = {}) {
   const prices = loadPrices(PRICES_FILE);
-  const limits = loadLimits(LIMITS_FILE);
+  const limits = loadLimits();
   const entries = readLedger(ledgerFile());
   const today = todayBeijing();
 
@@ -797,6 +995,7 @@ function computeSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } =
         name,
         {
           label: spec.label ?? name,
+          aliases: spec.aliases ?? [],
           cache_hit: spec.cache_hit,
           cache_miss: spec.cache_miss,
           output: spec.output,
@@ -805,6 +1004,8 @@ function computeSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } =
       ]),
     ),
     limits: limits.profiles ?? {},
+    limits_source: limits.source ?? null,
+    limits_active_profile: limits.profile ?? "default",
     tokenizer: (() => {
       const status = tokenizerStatus();
       return { ready: status.ready, source: status.source ?? null, sha256_ok: Boolean(status.ok) };
@@ -814,6 +1015,7 @@ function computeSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } =
     by_day: all.byDay.slice(-days),
     by_file: all.byFile.slice(0, topFiles),
     context: spec?.context ?? null,
+    cost_matrix: costMatrix(lastMeasured?.tokens ?? 0, { turns: 20, date: now }),
     last: lastMeasured
       ? {
           ts: lastMeasured.ts,

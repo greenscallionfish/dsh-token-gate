@@ -4,6 +4,30 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.0] — 2026-11-30
+
+### Added
+
+- **花费阈值**：除 token 阈值外，新增按「首次读取预估金额」触发的阈值（预警线 / 硬阈值）。
+  面板与 CLI 均可设置，任一条越线都会触发确认或拒绝；留空或填 0 表示只看 token。
+  弹窗文案会同时给出 token 数与金额。
+- **阈值可编辑**：面板新增「阈值设置」，可直接改预警线与硬阈值并立即生效；CLI 增加
+  `tokengate limits [--warn N] [--block N] [--cost-warn ¥] [--cost-block ¥] [--profile P]`；
+  也支持手改用户目录下的 `limits.json`。优先级：用户文件 > 插件配置 > 包内默认。
+  改一个档位不会清掉其它档位，非法组合会被拒绝。
+- **流式上传**：面板里拖入任意大小的文件都能直接出结果。≤16MB 走普通上传；更大的由浏览器
+  以字节流发送（`POST /plugins/dsh-token-gate/api/measure-stream`），宿主流式落盘再测量，
+  上限 2GB——渲染进程全程不持有整个文件，不需要再手工切到"路径模式"。
+  实测 50.8MB 文件端到端 1.0 秒。
+
+### Changed
+
+- **面板重做视觉**：改用组件内 `<style>`（卸载自动清理），带来悬停高亮、斑马行、骨架屏、
+  统一圆角与间距、置信度语义徽章（绿/黄/红）；上下文占用改成细进度条；
+  数字统一等宽表格数字，避免跳动。
+- 空状态给出行动指引（"把文件拖到上面，或让模型读一次文件"），不再是空白表格。
+- 上传区与路径输入合并成一个操作区，模式选择内联在输入框旁。
+
 ## [0.8.3] — 2026-11-30
 
 ### Security
