@@ -11,6 +11,8 @@ data/ledger.jsonl
 *.log
 
 # 生成物
+.npm-cache/
+*.tgz
 test/fixtures/report.html
 test/fixtures/*.json
 test/fixtures/_*.md

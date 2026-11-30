@@ -1,5 +1,7 @@
 # dsh-token-gate
 
+[![ci](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml)
+
 **读之前先知道要花多少钱。** 一个零依赖的本地 token 计量与费用闸门工具，用 DeepSeek 官方 `tokenizer.json` 精确计数，在把大段文本交给模型之前给出 token 数、分段占比、三档费用报价，并按阈值放行或拦截。
 
 不需要 Python、不需要 `pip install transformers`、不需要联网——纯 Node.js，加载一次词表（约 185ms）之后每秒可处理 5MB 文本。
