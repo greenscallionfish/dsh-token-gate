@@ -1,7 +1,7 @@
 {
   "meta": {
-    "title": "Token gate",
-    "description": "Measures the token count and cost of a file or directory before it is read into context, and returns an allow, warn, or block verdict.",
+    "title": "Token measurement gate",
+    "description": "Measures a file's token count and cost before it enters context, asks for confirmation above a threshold, and blocks absurdly large reads. The sidebar panel measures dropped files: exact for text, sampled for huge files, estimated for images.",
     "detail": "docs/DETAIL.md"
   }
 }

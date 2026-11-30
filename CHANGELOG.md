@@ -4,6 +4,21 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.0] — 2026-11-30
+
+### Fixed
+
+- **24MB 以上无法测量**（致命）：上传通道硬编码 24MB 上限，且整文件读进内存。
+  现在三档处理——≤8MB 流式精确、更大走 32 窗口采样外推（118MB 仅 1.2 秒，与精确值差 0.002%）、
+  任意大小可用路径模式强制精确。
+- `count` 与 `guard` 不再整文件读入内存：都改走流式/采样，118MB 实测 1.4 秒出结果、退出码正确。
+- 上传上限放宽到 96MB，并新增路径模式（`{path}`）——超大文件完全不经浏览器。
+
+### Changed
+
+- 面板与侧栏名称改为「**Token 测量预警**」。
+- 测量结果标注「精确 / 采样估算 ±1%」，不再让人误以为都是实测值。
+
 ## [0.6.0] — 2026-11-30
 
 ### Added

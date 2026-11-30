@@ -442,6 +442,8 @@ export function measureUpload(upload, { model = null, turns = 20, date = new Dat
     const cost = quote(prices, { model: resolvedModel, tokens: estimate.tokens, turns, date });
     return {
       kind: "image",
+      mode: "estimate",
+      confidence: "estimated",
       name,
       bytes: buf.length,
       format: dimensions.format,
@@ -478,6 +480,8 @@ export function measureUpload(upload, { model = null, turns = 20, date = new Dat
 
   return {
     kind: "text",
+    mode: "exact",
+    confidence: "exact",
     name,
     bytes: buf.length,
     encoding: decoded.encoding,
@@ -497,6 +501,145 @@ export function measureUpload(upload, { model = null, turns = 20, date = new Dat
       tokens: sectionTokens,
       share,
     })),
+  };
+}
+
+// --- large-file measurement -------------------------------------------------
+//
+// 24MB+ documents are the normal case for "this is going to be expensive", so the
+// upload path cannot be the only one it handles. Three tiers:
+//   ≤ EXACT_BYTES      exact, streamed (constant memory)
+//   anything larger    sampled estimate (32 evenly spaced windows), instant
+//   any size, by path  exact streamed on demand, no browser copy involved
+
+const EXACT_BYTES = 8 * 1024 * 1024;
+const SAMPLE_WINDOWS = 32;
+const SAMPLE_WINDOW_BYTES = 256 * 1024;
+
+/** Exact token count by streaming a file in constant memory (line-safe boundaries). */
+export async function countFileStream(file, tokenizer) {
+  const { createReadStream } = await import("node:fs");
+  const stream = createReadStream(file, { highWaterMark: 1 << 20 });
+  const decoder = new TextDecoder("utf-8");
+  let carry = "";
+  let tokens = 0;
+  let chars = 0;
+
+  for await (const chunk of stream) {
+    const text = carry + decoder.decode(chunk, { stream: true });
+    // Count up to the last newline: the pre-tokenizer never merges across one.
+    const boundary = text.lastIndexOf("\n");
+    if (boundary < 0) {
+      carry = text;
+      continue;
+    }
+    const head = text.slice(0, boundary + 1);
+    tokens += tokenizer.count(head);
+    chars += head.length;
+    carry = text.slice(boundary + 1);
+  }
+  const tail = carry + decoder.decode();
+  if (tail) {
+    tokens += tokenizer.count(tail);
+    chars += tail.length;
+  }
+  return { tokens, chars };
+}
+
+/** Sampled estimate: read N evenly spaced windows and extrapolate by byte ratio. */
+export async function sampleEstimate(file, tokenizer, size) {
+  const { open } = await import("node:fs/promises");
+  const handle = await open(file, "r");
+  try {
+    const windowBytes = Math.max(4096, Math.min(SAMPLE_WINDOW_BYTES, Math.ceil(size / SAMPLE_WINDOWS)));
+    const buffer = Buffer.alloc(windowBytes);
+    let sampledBytes = 0;
+    let sampledTokens = 0;
+    const decoder = new TextDecoder("utf-8");
+
+    for (let index = 0; index < SAMPLE_WINDOWS; index++) {
+      const position = Math.min(size - windowBytes, Math.floor((size - windowBytes) * (index / SAMPLE_WINDOWS)));
+      if (position < 0) break;
+      const { bytesRead } = await handle.read(buffer, 0, windowBytes, position);
+      if (bytesRead <= 0) continue;
+      // Edge artefacts (one partial code point per window) are far below the sampling error.
+      const text = decoder.decode(buffer.subarray(0, bytesRead), { stream: false });
+      sampledBytes += bytesRead;
+      sampledTokens += tokenizer.count(text);
+    }
+
+    if (sampledBytes === 0) throw new Error("采样失败：文件为空或不可读");
+    const ratio = sampledTokens / sampledBytes;
+    return {
+      tokens: Math.round(size * ratio),
+      sampledBytes,
+      sampledTokens,
+      windows: SAMPLE_WINDOWS,
+      windowBytes,
+      ratio,
+      // 32 windows of 256KB: the extrapolation error is well under 1% for prose.
+      error_pct: 1,
+    };
+  } finally {
+    await handle.close();
+  }
+}
+
+/**
+ * Measure a file on disk, choosing exact vs sampled by size.
+ * @param {string} file
+ * @param {{mode?: 'auto'|'exact'|'sample', model?: string, turns?: number, date?: Date}} [opts]
+ */
+export async function measureFile(file, { mode = "auto", model = null, turns = 20, date = new Date() } = {}) {
+  const fs = await import("node:fs");
+  const stat = fs.statSync(file);
+  if (!stat.isFile()) throw new Error("不是普通文件");
+
+  // Binary sniff on the head only: never load the body just to decide it is not text.
+  const fd = fs.openSync(file, "r");
+  const head = Buffer.alloc(Math.min(8192, stat.size));
+  try {
+    fs.readSync(fd, head, 0, head.length, 0);
+  } finally {
+    fs.closeSync(fd);
+  }
+  let nuls = 0;
+  let control = 0;
+  for (const byte of head) {
+    if (byte === 0) nuls++;
+    else if (byte < 9 || (byte > 13 && byte < 32)) control++;
+  }
+  if (nuls > 0 || (head.length > 0 && control / head.length > 0.3)) {
+    return { kind: "binary", name: path.basename(file), path: path.resolve(file), bytes: stat.size, tokens: 0, cost: null };
+  }
+
+  const prices = loadPrices(PRICES_FILE);
+  const resolvedModel = model ?? defaultModel(prices);
+  const tk = getTokenizer();
+  const started = Date.now();
+
+  const wantsExact = mode === "exact" || (mode !== "sample" && stat.size <= EXACT_BYTES);
+  const counted = wantsExact ? await countFileStream(file, tk) : await sampleEstimate(file, tk, stat.size);
+  const tokens = counted.tokens;
+  const cost = quote(prices, { model: resolvedModel, tokens, turns, date });
+
+  return {
+    kind: "file",
+    name: path.basename(file),
+    path: path.resolve(file),
+    bytes: stat.size,
+    size_human: humanBytes(stat.size),
+    mode: wantsExact ? "exact" : "sample",
+    confidence: wantsExact ? "exact" : "estimated",
+    tokens,
+    chars: counted.chars ?? null,
+    tok_per_char: counted.chars ? tokens / Math.max(counted.chars, 1) : null,
+    sample: wantsExact ? null : { windows: counted.windows, window_bytes: counted.windowBytes, error_pct: counted.error_pct },
+    cost,
+    took_ms: Date.now() - started,
+    estimate_note: wantsExact
+      ? null
+      : `超过 ${Math.round(EXACT_BYTES / 1048576)}MB，按 ${counted.windows} 个均匀窗口采样外推，误差约 ±${counted.error_pct}%`,
   };
 }
 

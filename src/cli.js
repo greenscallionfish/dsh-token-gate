@@ -10,7 +10,7 @@ import { readTextFile, decodeBuffer, buildSections, humanBytes, analyzeDirectory
 import { renderText, renderHTML, renderDirectory, renderPlan, renderReadHeader, renderReadFooter, table, num, pct } from "./report.js";
 import { planRead } from "./planner.js";
 import { appendLedger, readLedger, summarize, todayBeijing, ledgerPath } from "./ledger.js";
-import { VERSION, decide, analyzeText, sourceFromPath, analyzeDirectoryPayload, loadLimits, prepareTokenizer, tokenizerStatus, getTokenizer, PRICES_FILE } from "./api.js";
+import { VERSION, decide, analyzeText, sourceFromPath, analyzeDirectoryPayload, loadLimits, prepareTokenizer, tokenizerStatus, getTokenizer, measureFile, PRICES_FILE } from "./api.js";
 import { userPaths } from "./paths.js";
 import { downloadTokenizer } from "./tokenizer-source.js";
 
@@ -161,20 +161,33 @@ async function cmdCount({ positionals, flags }) {
   const target = positionals[0];
   if (!target) die("count 需要一个文件路径或 - 表示 stdin");
 
-  let text;
-  let meta;
+  let meta = null;
+  let tokens;
+  let chars;
+  let mode = "exact";
+  let cost;
   if (target === "-") {
-    text = await readStdin();
+    const text = await readStdin();
+    tokens = getTokenizer().count(text);
+    chars = text.length;
     meta = { path: "(stdin)", name: "(stdin)", bytes: Buffer.byteLength(text), encoding: "utf-8", warnings: [] };
+    cost = quote(prices, { model, tokens, turns, date });
   } else {
-    const src = sourceFromPath(target);
-    if (src.meta.binary) die(`${target} 看起来是二进制文件，token-gate 只处理纯文本`);
-    text = src.text;
-    meta = src.meta;
+    // Never load the file: streams exactly, or samples above 8MB. Works at any size.
+    const measured = await measureFile(target, {
+      mode: String(flags.mode ?? "auto"),
+      model,
+      turns,
+      date,
+    });
+    if (measured.kind === "binary") die(`${target} 看起来是二进制文件，token-gate 只处理纯文本`);
+    tokens = measured.tokens;
+    chars = measured.chars ?? 0;
+    mode = measured.mode;
+    cost = measured.cost;
+    meta = { path: measured.path, name: measured.name, bytes: measured.bytes, encoding: "utf-8", warnings: [] };
   }
 
-  const tokens = tk.count(text);
-  const cost = quote(prices, { model, tokens, turns, date });
   const verdict = decide({ tokens, limits, profile: flags.profile, warnOverride: flags.warn, blockOverride: flags.block, context: cost.context });
 
   if (flags.json) {
@@ -185,8 +198,9 @@ async function cmdCount({ positionals, flags }) {
         version: VERSION,
         file: { path: meta.path, name: meta.name, size_bytes: meta.bytes, encoding: meta.encoding },
         tokens,
-        chars: text.length,
-        tok_per_char: text.length ? tokens / text.length : 0,
+        chars,
+        mode,
+        tok_per_char: chars ? tokens / chars : 0,
         cost,
         verdict,
         warnings: meta.warnings,
@@ -194,13 +208,13 @@ async function cmdCount({ positionals, flags }) {
       flags,
     );
   } else {
-    console.log(`${num(tokens)} tokens · ${num(text.length)} 字符 · ${meta.name}`);
+    console.log(`${num(tokens)} tokens · ${num(chars)} 字符 · ${mode === "exact" ? "精确" : "采样估算 ±1%"} · ${meta.name}`);
     console.log(
       `首次读取 ${formatMoney(cost.costs.read_cache_miss)} · 携带 ${turns} 轮合计 ${formatMoney(cost.costs.realistic_total)} (${cost.label}, ${cost.window === "peak" ? "高峰" : "空闲"})`,
     );
   }
 
-  safeLedger(ledgerEvent("count", { file: { path: meta.path }, totals: { tokens, chars: text.length }, cost, verdict }), flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath());
+  safeLedger(ledgerEvent("count", { file: { path: meta.path }, totals: { tokens, chars }, cost, verdict }), flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath());
   return verdict.level === "block" ? 2 : verdict.level === "warn" ? 1 : 0;
 }
 
@@ -325,6 +339,40 @@ async function cmdGuard({ positionals, flags }) {
     text = await readStdin();
     meta = { path: "(stdin)", name: "(stdin)", bytes: Buffer.byteLength(text), encoding: "utf-8", warnings: [] };
   } else {
+    const stat = fs.statSync(target);
+    // Streaming path for big files: measuring must never load the whole document.
+    if (stat.size > 32 * 1024 * 1024) {
+      const measured = await measureFile(target, { mode: String(flags.mode ?? "auto"), model, turns, date });
+      if (measured.kind === "binary") {
+        console.error(`tokengate: BLOCK 二进制文件，不读：${target}`);
+        safeLedger({ kind: "guard", path: path.resolve(target), tokens: 0, chars: 0, model, verdict: "block", reason: "binary" }, ledgerFile);
+        return 2;
+      }
+      const verdict = decide({
+        tokens: measured.tokens,
+        limits,
+        profile: flags.profile,
+        warnOverride: flags.warn,
+        blockOverride: flags.block,
+        context: measured.cost?.context,
+        spentToday,
+        budget: flags.budget,
+        cost: measured.cost?.costs?.realistic_total,
+      });
+      const level = flags.force && verdict.level === "block" ? "warn" : verdict.level;
+      if (flags.json) {
+        emitJSON({ schema: 1, tool: "token-gate", version: VERSION, mode: measured.mode, ...measured, verdict: { ...verdict, level } }, flags);
+      } else {
+        const badge = level === "block" ? "BLOCK" : level === "warn" ? "WARN" : "ALLOW";
+        console.log(
+          `[${badge}] ${measured.path} · ${num(measured.tokens)} tokens（${measured.mode === "exact" ? "精确" : "采样 ±1%"}）· 首次 ${formatMoney(measured.cost.costs.read_cache_miss)}`,
+        );
+        for (const reason of verdict.reasons) console.log(`  - ${reason}`);
+        console.error(`tokengate: 文件超过 32MB，只做整体判定；分段请用 meter（或先用 plan 在小文件上试验）`);
+      }
+      safeLedger(ledgerEvent("guard", { file: { path: measured.path }, totals: { tokens: measured.tokens, chars: measured.chars ?? 0 }, cost: measured.cost, verdict: { level } }), ledgerFile);
+      return level === "block" ? 2 : level === "warn" ? 1 : 0;
+    }
     const src = sourceFromPath(target);
     if (src.meta.binary) {
       console.error(`tokengate: BLOCK 二进制文件，不读：${target}`);

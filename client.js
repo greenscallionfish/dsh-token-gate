@@ -325,7 +325,7 @@ window.__ModuleLoader__.load({
           h(
             'div',
             { style: { opacity: 0.6 } },
-            '文本走官方 tokenizer 精确计数；图片按官方缩放规则估算（单张上限 1024 token）。文件不上传、只在本机计算。',
+            '文本走官方 tokenizer 精确计数（≤8MB），更大的文件自动切换为 32 窗口采样估算（±1%）；图片按官方缩放规则估算。文件在本机内存计算，不上传。',
           ),
         ),
         error ? h('div', { style: { ...t.error, marginTop: 10 } }, `测算失败：${error}`) : null,
@@ -345,43 +345,138 @@ window.__ModuleLoader__.load({
       }
 
       const isImage = result.kind === 'image';
+      const isFile = result.kind === 'file';
       const tokens = result.tokens;
       const ranges = result.plan?.ranges?.map(([a, b]) => (a === b ? `${a}` : `${a}–${b}`)).join('、');
+      const badge = isImage
+        ? '估算（上限 1024）'
+        : isFile
+          ? result.mode === 'exact'
+            ? `精确 · ${result.took_ms}ms`
+            : `采样估算 ±${result.sample?.error_pct ?? 1}% · ${result.took_ms}ms`
+          : '精确';
+
+      let meta;
+      if (isImage) {
+        meta = `${result.width}×${result.height} ${result.format}${result.tokens_capped ? ' · 已触顶' : ''}`;
+      } else if (isFile) {
+        meta = `${result.size_human} · ${result.path}`;
+      } else {
+        meta = `${num(result.chars)} 字符 · ${result.lines} 行 · ${result.tok_per_char.toFixed(2)} 字符/token`;
+      }
 
       return h(
         'div',
         { style: { ...t.card, marginTop: 10 } },
-        h('div', { style: t.cardLabel }, result.name),
+        h('div', { style: t.cardLabel }, result.name ?? (result.path ? String(result.path).replace(/^.*[\\/]/, '') : '上传文件')),
         h('div', { style: { ...t.big, fontSize: 30 } }, num(tokens), h('span', { style: t.bigUnit }, 'tokens')),
-        h(
-          'div',
-          { style: t.heroMeta },
-          isImage
-            ? h('span', null, `${result.width}×${result.height} ${result.format} · 上限 1024 token${result.tokens_capped ? '（已触顶）' : ''}`)
-            : h('span', null, `${num(result.chars)} 字符 · ${result.lines} 行 · ${result.tok_per_char.toFixed(2)} 字符/token`),
-          result.duplicates?.redundantRatio
-            ? h('span', null, `重复 ${(result.duplicates.redundantRatio * 100).toFixed(0)}%（冗余 ${num(result.duplicates.redundantTokens)} token）`)
-            : null,
-        ),
-        isImage
-          ? h('div', { style: t.note }, result.estimate_note)
-          : h(
-              'div',
-              { style: { marginTop: 8, fontSize: 12 } },
-              ranges
-                ? h('div', null, `建议只读：行 ${ranges}（${num(result.plan.picked_tokens)} token，占 ${(result.plan.coverage * 100).toFixed(0)}%，省 ${num(result.plan.saved_tokens)}）`)
-                : null,
-            ),
+        h('div', { style: t.heroMeta }, h('span', null, meta), h('span', null, badge)),
+        result.duplicates?.redundantRatio
+          ? h('div', { style: t.note }, `重复 ${(result.duplicates.redundantRatio * 100).toFixed(0)}%（冗余 ${num(result.duplicates.redundantTokens)} token）`)
+          : null,
+        result.estimate_note ? h('div', { style: t.note }, result.estimate_note) : null,
+        !isImage && !isFile && ranges
+          ? h('div', { style: { marginTop: 8, fontSize: 12 } },
+              `建议只读：行 ${ranges}（${num(result.plan.picked_tokens)} token，占 ${(result.plan.coverage * 100).toFixed(0)}%，省 ${num(result.plan.saved_tokens)}）`)
+          : null,
         result.cost
           ? h(PriceCards, {
               data: {
-                models: { [result.cost.model]: { cache_miss: { off_peak: result.cost.unit.miss, peak: result.cost.unit.miss }, cache_hit: { off_peak: result.cost.unit.hit, peak: result.cost.unit.hit }, output: { off_peak: result.cost.unit.out, peak: result.cost.unit.out } } },
+                models: {
+                  [result.cost.model]: {
+                    cache_miss: { off_peak: result.cost.unit.miss, peak: result.cost.unit.miss },
+                    cache_hit: { off_peak: result.cost.unit.hit, peak: result.cost.unit.hit },
+                    output: { off_peak: result.cost.unit.out, peak: result.cost.unit.out },
+                  },
+                },
                 window: result.cost.window,
                 model: result.cost.model,
               },
               tokens,
             })
           : null,
+      );
+    }
+
+    function PathCard() {
+      const [path, setPath] = useState('');
+      const [mode, setMode] = useState('auto');
+      const [busy, setBusy] = useState(false);
+      const [result, setResult] = useState(null);
+      const [error, setError] = useState(null);
+
+      const run = useCallback(async () => {
+        const trimmed = path.trim();
+        if (!trimmed) return;
+        setBusy(true);
+        setError(null);
+        try {
+          const response = await fetch('/plugins/dsh-token-gate/api/measure', {
+            method: 'POST',
+            headers: { 'content-type': 'application/json' },
+            body: JSON.stringify({ path: trimmed, mode }),
+          });
+          const body = await response.json();
+          if (!response.ok) throw new Error(body?.error ?? `HTTP ${response.status}`);
+          setResult(body);
+        } catch (cause) {
+          setResult(null);
+          setError(String(cause?.message ?? cause));
+        } finally {
+          setBusy(false);
+        }
+      }, [path, mode]);
+
+      return h(
+        'div',
+        { style: { marginTop: 12 } },
+        h(
+          'div',
+          { style: { display: 'flex', gap: 8, alignItems: 'center' } },
+          h('input', {
+            value: path,
+            onChange: (event) => setPath(event.target.value),
+            onKeyDown: (event) => {
+              if (event.key === 'Enter') run();
+            },
+            placeholder: '超大文件用路径（任意大小，不经浏览器）：D:\\docs\\big.txt',
+            style: {
+              flex: 1,
+              minWidth: 0,
+              padding: '6px 10px',
+              borderRadius: 8,
+              fontSize: 12,
+              color: 'inherit',
+              background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.08))',
+              border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.35))',
+            },
+          }),
+          h(
+            'select',
+            {
+              value: mode,
+              onChange: (event) => setMode(event.target.value),
+              style: {
+                padding: '6px 8px',
+                borderRadius: 8,
+                fontSize: 12,
+                color: 'inherit',
+                background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.08))',
+                border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.35))',
+              },
+            },
+            h('option', { value: 'auto' }, '自动（≤8MB 精确 / 更大采样）'),
+            h('option', { value: 'exact' }, '强制精确（慢）'),
+            h('option', { value: 'sample' }, '强制采样（快）'),
+          ),
+          h(
+            'button',
+            { style: t.button, onClick: run, disabled: busy },
+            busy ? '测量中…' : '测量',
+          ),
+        ),
+        error ? h('div', { style: { ...t.error, marginTop: 8 } }, `测量失败：${error}`) : null,
+        result ? h(UploadResult, { result }) : null,
       );
     }
 
@@ -408,7 +503,7 @@ window.__ModuleLoader__.load({
         h(
           'div',
           { style: t.head },
-          h('h1', { style: t.title }, 'Token 用量'),
+          h('h1', { style: t.title }, 'Token 测量预警'),
           h(
             'button',
             { style: t.button, onClick: reload, title: '重新读取本地账本' },
@@ -443,6 +538,7 @@ window.__ModuleLoader__.load({
         ),
 
         h(UploadCard, null),
+        h(PathCard, null),
 
         h('div', { style: t.sectionTitle }, '费用估算（按最近一次测量的 token 数）'),
         h(PriceCards, { data, tokens }),
@@ -487,7 +583,7 @@ window.__ModuleLoader__.load({
         // Left sidebar row; its id addresses the panel below.
         ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
-            { name: 'sidebar.panellist', id: 'dsh-token-gate', order: 90, label: 'Token 用量' },
+            { name: 'sidebar.panellist', id: 'dsh-token-gate', order: 90, label: 'Token 测量预警' },
             TokenGateIcon,
           ),
         );

@@ -248,7 +248,7 @@ export function apply(ctx, config = {}) {
           let size = 0
           for await (const chunk of req) {
             size += chunk.length
-            if (size > 24 * 1024 * 1024) return json(413, { error: '上传内容超过 24MB' })
+            if (size > 96 * 1024 * 1024) return json(413, { error: '上传内容超过 96MB；超大文件请改用路径模式' })
             chunks.push(chunk)
           }
 
@@ -261,6 +261,15 @@ export function apply(ctx, config = {}) {
 
           try {
             const api = await loadApi(defaults)
+            // Path mode: the browser never copies the file; the Host reads it directly.
+            if (payload?.path) {
+              const result = await api.measureFile(String(payload.path), {
+                mode: payload.mode === 'exact' ? 'exact' : payload.mode === 'sample' ? 'sample' : 'auto',
+                model: defaults.defaultModel,
+                turns: defaults.turns,
+              })
+              return json(200, result)
+            }
             const result = api.measureUpload(payload, {
               model: defaults.defaultModel,
               turns: defaults.turns,
@@ -281,7 +290,7 @@ export function apply(ctx, config = {}) {
   const measured = new Map()
   const CACHE_MS = 5 * 60 * 1000
 
-  function measureForGate(api, target, warn) {
+  async function measureForGate(api, target, warn) {
     let stat
     try {
       stat = statSync(target)
@@ -296,8 +305,9 @@ export function apply(ctx, config = {}) {
     const cached = measured.get(target)
     if (cached && cached.stamp === stamp && Date.now() - cached.at < CACHE_MS) return cached
 
-    const fresh = api.quickQuote(target, { model: defaults.defaultModel, turns: defaults.turns })
-    if (!fresh || fresh.binary) return null
+    // measureFile streams (or samples above 8MB); it never loads the whole file.
+    const fresh = await api.measureFile(target, { mode: 'auto', model: defaults.defaultModel, turns: defaults.turns })
+    if (!fresh) return null
     const record = { ...fresh, stamp, at: Date.now() }
     measured.set(target, record)
     if (measured.size > 200) measured.delete(measured.keys().next().value)
@@ -317,7 +327,7 @@ export function apply(ctx, config = {}) {
     const warn = Number(config.warnTokens ?? profile.warn_tokens ?? 8000)
     const block = Number(config.blockTokens ?? profile.block_tokens ?? 200000)
 
-    const hit = measureForGate(api, target, warn)
+    const hit = await measureForGate(api, target, warn)
     if (!hit || hit.tokens < warn) return next()
     if (exec.signal?.aborted) return next()
 
