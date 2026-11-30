@@ -1,0 +1,322 @@
+// Programmatic API shared by the CLI and the DSH agent-tool plugin.
+// Everything here is pure/in-process: no child processes, so it works under the
+// harness sandbox where piped stdio spawns are denied.
+
+import fs from "node:fs";
+import path from "node:path";
+import { Tokenizer } from "./tokenizer.js";
+import { loadPrices, defaultModel, quote, formatMoney, priceWarning } from "./pricing.js";
+import { readTextFile, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
+import { num, pct } from "./report.js";
+import { appendLedger, readLedger, summarize, todayBeijing } from "./ledger.js";
+import { resolveTokenizer, ensureTokenizer, verifyFile, TOKENIZER_URL, TOKENIZER_SHA256 } from "./tokenizer-source.js";
+import { userPaths, userOverride } from "./paths.js";
+
+const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));
+export const VERSION = pkg.version;
+
+/** Package defaults, overridable by same-named files in the user data directory. */
+export const PRICES_FILE = userOverride(new URL("../data/prices.json", import.meta.url));
+export const LIMITS_FILE = userOverride(new URL("../data/limits.json", import.meta.url));
+export const ledgerFile = () => userPaths().ledger;
+
+export const DATA = {
+  prices: PRICES_FILE,
+  limits: LIMITS_FILE,
+  tokenizerUrl: TOKENIZER_URL,
+  tokenizerSha256: TOKENIZER_SHA256,
+};
+
+let tokenizer = null;
+
+/** Load the tokenizer from wherever it currently lives. Throws when it is not available yet. */
+export function getTokenizer() {
+  if (!tokenizer) {
+    const found = resolveTokenizer();
+    if (!found) {
+      throw new Error("tokenizer.json 尚未就绪：运行 `tokengate tokenizer` 或允许首次下载");
+    }
+    tokenizer = Tokenizer.load(found.path);
+    tokenizer.source = found.source;
+  }
+  return tokenizer;
+}
+
+/** Download (or locate) the tokenizer before a command needs it. */
+export async function prepareTokenizer({ explicitPath = null, allowDownload = true, onStatus } = {}) {
+  return ensureTokenizer({ explicitPath, allowDownload, onStatus });
+}
+
+export function tokenizerStatus() {
+  const found = resolveTokenizer();
+  if (!found) return { ready: false, path: null, source: null };
+  const check = verifyFile(found.path);
+  return { ready: true, path: found.path, source: found.source, ...check };
+}
+
+export function countText(text) {
+  return getTokenizer().count(text);
+}
+
+export function loadLimits(file = LIMITS_FILE) {
+  try {
+    return JSON.parse(fs.readFileSync(file, "utf8"));
+  } catch {
+    return { profile: "default", profiles: { default: { warn_tokens: 20000, block_tokens: 200000 } } };
+  }
+}
+
+/** Threshold + budget verdict. */
+export function decide({ tokens, limits, profile, warnOverride, blockOverride, context, spentToday = 0, budget, cost }) {
+  const prof = (limits.profiles && (limits.profiles[profile] || limits.profiles[limits.profile || "default"])) || {};
+  const warn = warnOverride != null ? Number(warnOverride) : Number(prof.warn_tokens ?? 20000);
+  const block = blockOverride != null ? Number(blockOverride) : Number(prof.block_tokens ?? 200000);
+
+  const reasons = [];
+  let level = "allow";
+
+  if (Number.isFinite(context) && tokens > context) {
+    level = "block";
+    reasons.push(`token 数 ${num(tokens)} 超过模型上下文 ${num(context)}`);
+  }
+  if (tokens >= block) {
+    level = "block";
+    reasons.push(`token 数 ${num(tokens)} ≥ 硬阈值 ${num(block)}`);
+  } else if (tokens >= warn && level !== "block") {
+    level = "warn";
+    reasons.push(`token 数 ${num(tokens)} ≥ 预警线 ${num(warn)}`);
+  }
+
+  if (budget != null && cost != null) {
+    const remain = Number(budget) - spentToday;
+    if (cost > remain) {
+      level = "block";
+      reasons.push(`今日剩余预算 ${formatMoney(remain)} 不足支付本次读取 ${formatMoney(cost)}`);
+    } else if (cost > remain * 0.5 && level === "allow") {
+      level = "warn";
+      reasons.push(`本次读取将吃掉今日剩余预算的 ${pct(cost / Math.max(remain, 1e-9))}`);
+    }
+  }
+  return { level, reasons, warn, block };
+}
+
+function buildPayload({ text, meta, tk, prices, model, turns, date, sectionOpts }) {
+  const seg = buildSections(text, tk, sectionOpts);
+  const lineCount = text.split(/\r\n|\n|\r/).length;
+  return {
+    tokens: seg.total,
+    payload: {
+      schema: 1,
+      tool: "token-gate",
+      version: VERSION,
+      generated_at: new Date().toISOString(),
+      file: {
+        path: meta.path,
+        name: meta.name,
+        size_bytes: meta.bytes,
+        size_human: humanBytes(meta.bytes),
+        encoding: meta.encoding,
+        lines: lineCount,
+      },
+      tokenizer: { type: "BPE", version: tk.version, vocab: tk.vocabSize, merges: tk.ranks.size },
+      totals: {
+        tokens: seg.total,
+        chars: text.length,
+        bytes: meta.bytes,
+        lines: lineCount,
+        tok_per_char: text.length ? seg.total / text.length : 0,
+        sections: seg.sections.length,
+        strategy: seg.strategy,
+        omitted: seg.omitted,
+      },
+      sections: seg.sections.map(({ index, kind, title, start_line, end_line, chars, tokens, share }) => ({
+        index,
+        kind,
+        title,
+        start_line,
+        end_line,
+        chars,
+        tokens,
+        share,
+      })),
+      cost: quote(prices, { model, tokens: seg.total, turns, date }),
+      verdict: null,
+      warnings: [],
+    },
+  };
+}
+
+/** Analyze a decoded text blob into the full report payload. */
+export function analyzeText(text, meta, ctx) {
+  const tk = ctx.tk ?? getTokenizer();
+  const built = buildPayload({ text, meta, tk, prices: ctx.prices, model: ctx.model, turns: ctx.turns, date: ctx.date, sectionOpts: ctx.sectionOpts });
+  const payload = built.payload;
+  const cost = payload.cost;
+
+  const verdict = decide({
+    tokens: built.tokens,
+    limits: ctx.limits,
+    profile: ctx.profile,
+    warnOverride: ctx.warn,
+    blockOverride: ctx.block,
+    context: cost.context,
+    spentToday: ctx.spentToday,
+    budget: ctx.budget,
+    cost: cost.costs.realistic_total,
+  });
+
+  payload.verdict = verdict;
+  payload.warnings = [...(meta.warnings ?? [])];
+  const stalePrices = priceWarning(ctx.prices ?? loadPrices(PRICES_FILE));
+  if (stalePrices) payload.warnings.push(stalePrices);
+  if (cost.context && built.tokens > cost.context * 0.8) {
+    payload.warnings.push(`已占用模型上下文的 ${pct(built.tokens / cost.context)}`);
+  }
+  return payload;
+}
+
+export function sourceFromPath(file) {
+  const decoded = readTextFile(file);
+  return {
+    text: decoded.text,
+    meta: {
+      path: path.resolve(file),
+      name: path.basename(file),
+      bytes: decoded.bytes,
+      encoding: decoded.encoding,
+      warnings: decoded.warnings,
+      binary: decoded.binary,
+    },
+  };
+}
+
+/** Analyze every text file under a directory and rank them by token cost. */
+export function analyzeDirectoryPayload(target, ctx) {
+  const tk = ctx.tk ?? getTokenizer();
+  const agg = analyzeDirectory(target, tk, {
+    maxBytes: Number(ctx.maxFileMb ?? 32) * 1024 * 1024,
+    ignore: String(ctx.ignore ?? "").split(",").map((s) => s.trim()).filter(Boolean),
+  });
+  const cost = quote(ctx.prices, { model: ctx.model, tokens: agg.totalTokens, turns: ctx.turns, date: ctx.date });
+  const verdict = decide({
+    tokens: agg.totalTokens,
+    limits: ctx.limits,
+    profile: ctx.profile,
+    warnOverride: ctx.warn,
+    blockOverride: ctx.block,
+    context: cost.context,
+    spentToday: ctx.spentToday,
+    budget: ctx.budget,
+    cost: cost.costs.realistic_total,
+  });
+  const warnings = [];
+  if (agg.skipped) warnings.push(`${agg.skipped} 个文件无法解码或像是二进制，已跳过`);
+  const stalePrices = priceWarning(ctx.prices ?? loadPrices(PRICES_FILE));
+  if (stalePrices) warnings.push(stalePrices);
+
+  return {
+    schema: 1,
+    tool: "token-gate",
+    version: VERSION,
+    generated_at: new Date().toISOString(),
+    mode: "directory",
+    root: path.resolve(target),
+    file_count: agg.file_count,
+    skipped: agg.skipped,
+    files: agg.files.map((f) => ({
+      path: f.path,
+      rel: f.rel,
+      tokens: f.tokens,
+      chars: f.chars,
+      bytes: f.bytes,
+      encoding: f.encoding,
+      size_human: f.size_human,
+      share: f.share,
+    })),
+    totals: {
+      tokens: agg.totalTokens,
+      chars: agg.totalChars,
+      bytes: agg.totalBytes,
+      files: agg.file_count,
+      size_human: humanBytes(agg.totalBytes),
+    },
+    cost,
+    verdict,
+    warnings,
+  };
+}
+
+/**
+ * One-call convenience used by the agent tool: measure a file or directory.
+ * @param {string} target
+ * @param {{model?: string, turns?: number, date?: Date, budget?: number, warn?: number, block?: number, profile?: string, maxSections?: number, maxFileMb?: number, ignore?: string, spentToday?: number}} [opts]
+ */
+export function measure(target, opts = {}) {
+  const prices = loadPrices(PRICES_FILE);
+  const limits = loadLimits(LIMITS_FILE);
+  const ctx = {
+    prices,
+    limits,
+    model: opts.model ?? defaultModel(prices),
+    turns: opts.turns ?? 20,
+    date: opts.date ?? new Date(),
+    profile: opts.profile,
+    warn: opts.warn,
+    block: opts.block,
+    budget: opts.budget,
+    spentToday: opts.spentToday ?? 0,
+    sectionOpts: { window: 3000, keep: opts.keep ?? 60 },
+    maxFileMb: opts.maxFileMb,
+    ignore: opts.ignore,
+  };
+
+  const st = fs.statSync(target);
+  if (st.isDirectory()) return analyzeDirectoryPayload(target, ctx);
+
+  const src = sourceFromPath(target);
+  if (src.meta.binary) {
+    return {
+      schema: 1,
+      tool: "token-gate",
+      version: VERSION,
+      generated_at: new Date().toISOString(),
+      file: { path: src.meta.path, name: src.meta.name, size_bytes: src.meta.bytes, size_human: humanBytes(src.meta.bytes), encoding: "binary", lines: 0 },
+      totals: { tokens: 0, chars: 0, bytes: src.meta.bytes, lines: 0, tok_per_char: 0, sections: 0, strategy: null, omitted: 0 },
+      sections: [],
+      cost: null,
+      verdict: { level: "block", reasons: ["二进制文件，token-gate 只处理纯文本"] },
+      warnings: src.meta.warnings,
+    };
+  }
+  return analyzeText(src.text, src.meta, ctx);
+}
+
+/** Append one gate decision to the shared ledger. */
+export function recordEvent(kind, payload, extra = {}) {
+  const entry = {
+    kind,
+    path: payload.file?.path ?? payload.root ?? "(unknown)",
+    tokens: payload.totals.tokens,
+    chars: payload.totals.chars,
+    model: payload.cost?.model ?? null,
+    window: payload.cost?.window ?? null,
+    cost: payload.cost?.costs?.realistic_total ?? 0,
+    verdict: payload.verdict?.level ?? "allow",
+    ...extra,
+  };
+  try {
+    appendLedger(entry, ledgerFile());
+  } catch {
+    /* a read-only ledger must not break measurement */
+  }
+  return entry;
+}
+
+/** Cost already recorded for today (Beijing), used by budget checks. */
+export function spentToday() {
+  try {
+    return summarize(readLedger(ledgerFile()), { since: todayBeijing() }).cost;
+  } catch {
+    return 0;
+  }
+}

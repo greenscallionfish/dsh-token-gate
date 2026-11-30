@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "Token gate",
+    "description": "Measures the token count and cost of a file or directory before it is read into context, and returns an allow, warn, or block verdict.",
+    "detail": "docs/DETAIL.md"
+  }
+}

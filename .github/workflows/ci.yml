@@ -1,0 +1,58 @@
+name: ci
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  test:
+    name: node ${{ matrix.node }} / ${{ matrix.os }}
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, windows-latest, macos-latest]
+        node: [20, 22, 24]
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: ${{ matrix.node }}
+
+      - name: Self test (golden ids, clock, arithmetic, segmentation)
+        run: node src/selftest.js
+
+      - name: Package self-containment
+        run: node tools/check-pack.mjs
+
+      - name: CLI smoke
+        shell: bash
+        run: |
+          node src/cli.js tokenizer
+          node src/cli.js count test/fixtures/sample-doc.md --ledger "$RUNNER_TEMP/ledger.jsonl"
+          echo "今天天气不错" | node src/cli.js count - --ledger "$RUNNER_TEMP/ledger.jsonl"
+
+      - name: Gate exit codes
+        shell: bash
+        run: |
+          set +e
+          node src/cli.js guard test/fixtures/sample-doc.md --block 100 --ledger "$RUNNER_TEMP/ledger.jsonl" > /dev/null
+          block=$?
+          node src/cli.js guard test/fixtures/sample-doc.md --warn 10 --ledger "$RUNNER_TEMP/ledger.jsonl" > /dev/null
+          warn=$?
+          node src/cli.js guard test/fixtures/sample-doc.md --ledger "$RUNNER_TEMP/ledger.jsonl" > /dev/null
+          allow=$?
+          echo "allow=$allow warn=$warn block=$block"
+          test "$allow" = "0" && test "$warn" = "1" && test "$block" = "2"
+
+  pack:
+    name: pack
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - run: node tools/check-pack.mjs
+      - run: npm pack --dry-run

@@ -1,0 +1,7 @@
+﻿- insert:
+    - id: token-gate-tool
+      name: 'dsh-token-gate'
+      config:
+        defaultModel: deepseek-flash
+        turns: 20
+        maxSections: 8

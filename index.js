@@ -1,0 +1,270 @@
+// DSH agent tool: measure a file or directory's token cost BEFORE it enters context.
+//
+// The measurement itself lives in ../src/api.js (the same code the CLI uses), and is
+// imported in-process — never spawned — because the harness sandbox denies a child
+// process whose stdio is piped.
+
+import { existsSync } from 'node:fs'
+import { createRequire } from 'node:module'
+import { dirname, join, resolve } from 'node:path'
+import { fileURLToPath, pathToFileURL } from 'node:url'
+
+export const name = 'token-gate-tool'
+export const inject = ['tools']
+
+const HERE = dirname(fileURLToPath(import.meta.url))
+
+async function importIfDefineTool(specifier) {
+  try {
+    const mod = await import(specifier)
+    if (typeof mod.defineTool === 'function') return mod.defineTool
+  } catch {
+    /* fall through */
+  }
+  return null
+}
+
+async function resolveDefineTool() {
+  // 1) Plain bare specifier — works only when the loader maps shipped packages.
+  const direct = await importIfDefineTool('@deepseek-ai/dsh-tools')
+  if (direct) return direct
+
+  // 2) Resolve against the running installation. The shell tools see DSH_INSTALL_DIR, but
+  //    the app process may not, so also derive anchors from the Electron runtime itself.
+  const attempts = []
+  const anchors = [
+    process.env.DSH_INSTALL_DIR,
+    process.resourcesPath ? join(process.resourcesPath, 'app.asar', 'dsh') : null,
+    join(dirname(process.execPath), 'resources', 'app.asar', 'dsh'),
+  ].filter(Boolean)
+
+  for (const anchor of anchors) {
+    try {
+      const req = createRequire(pathToFileURL(join(anchor, 'anchor.cjs')).href)
+      const resolved = req.resolve('@deepseek-ai/dsh-tools', { paths: [anchor] })
+      const viaAnchor = await importIfDefineTool(pathToFileURL(resolved).href)
+      if (viaAnchor) return viaAnchor
+      attempts.push(`anchor ${anchor}: resolved but no defineTool export`)
+    } catch (error) {
+      attempts.push(`anchor ${anchor}: ${error?.message ?? error}`)
+    }
+  }
+
+  // 3) Last resort: walk up from this file looking for a nested copy.
+  let cursor = HERE
+  for (let depth = 0; depth < 8; depth++) {
+    cursor = resolve(cursor, '..')
+    const candidate = join(cursor, 'node_modules', '@deepseek-ai', 'dsh-tools', 'lib', 'index.js')
+    if (!existsSync(candidate)) continue
+    const found = await importIfDefineTool(pathToFileURL(candidate).href)
+    if (found) return found
+  }
+
+  throw new Error(`token-gate-tool: cannot resolve @deepseek-ai/dsh-tools (${attempts.join(' | ') || 'no anchors'})`)
+}
+
+const defineTool = await resolveDefineTool()
+
+let apiModule = null
+
+/** Load the token-gate programmatic API inside this package (or from a configured project dir). */
+async function loadApi(config) {
+  if (apiModule) return apiModule
+  const candidates = [join(HERE, 'src', 'api.js')]
+  if (config.projectDir) candidates.unshift(join(String(config.projectDir), 'src', 'api.js'))
+
+  let lastError = null
+  for (const candidate of candidates) {
+    try {
+      apiModule = await import(pathToFileURL(candidate).href)
+      return apiModule
+    } catch (error) {
+      lastError = error
+    }
+  }
+  throw new Error(`token-gate-tool: cannot load token-gate api — ${lastError?.message ?? 'not found'}`)
+}
+
+const money = (value, currency = 'CNY') => {
+  if (!Number.isFinite(value)) return '-'
+  const symbol = currency === 'CNY' ? '¥' : ''
+  if (value === 0) return `${symbol}0`
+  if (value < 0.0001) return `<${symbol}0.0001`
+  if (value < 0.01) return `${symbol}${Number(value.toPrecision(2))}`
+  if (value < 1) return `${symbol}${value.toFixed(3)}`
+  return `${symbol}${value.toFixed(2)}`
+}
+
+const round = (value) => Number(Number(value ?? 0).toFixed(6))
+
+function buildAdvice(payload, sections) {
+  const total = payload.totals.tokens
+  if (!total) return null
+  const ranked = sections.filter((s) => s.kind !== 'rest').sort((a, b) => b.tokens - a.tokens)
+  if (!ranked.length) return null
+  const target = Math.min(Math.round(total * 0.4), 60_000)
+  let acc = 0
+  const picked = []
+  for (const section of ranked) {
+    if (acc + section.tokens > target) break
+    acc += section.tokens
+    picked.push(section.index)
+  }
+  if (!picked.length || picked.length === ranked.length) return null
+  return {
+    read_sections: picked,
+    tokens: acc,
+    share: Number((acc / total).toFixed(3)),
+    text: `读第 ${picked.slice(0, 8).join('、')}${picked.length > 8 ? '…' : ''} 段即可覆盖 ${((acc / total) * 100).toFixed(0)}% 内容（约 ${acc.toLocaleString('en-US')} token），不必整份读`,
+  }
+}
+
+function summarize(payload, maxSections) {
+  const isDirectory = payload.mode === 'directory'
+  // The agent wants the most expensive sections first, not document order.
+  const ranked = isDirectory ? [] : [...payload.sections].sort((a, b) => b.tokens - a.tokens)
+  const sections = ranked.slice(0, maxSections)
+  const advice = isDirectory ? null : buildAdvice(payload, payload.sections)
+
+  // Only defined keys: the canonical value must be lossless JSON (no `undefined`).
+  const value = {
+    kind: isDirectory ? 'directory' : 'file',
+    path: payload.file?.path ?? payload.root,
+    tokens: payload.totals.tokens,
+    chars: payload.totals.chars,
+    verdict: payload.verdict.level,
+    reasons: payload.verdict.reasons ?? [],
+    warnings: payload.warnings ?? [],
+  }
+  if (!isDirectory) value.tok_per_char = Number((payload.totals.tok_per_char ?? 0).toFixed(3))
+
+  if (payload.cost) {
+    value.cost = {
+      model: payload.cost.model,
+      window: payload.cost.window,
+      turns: payload.cost.turns,
+      currency: payload.cost.currency,
+      first_read: round(payload.cost.costs.read_cache_miss),
+      resident: round(payload.cost.costs.resident_context),
+      total: round(payload.cost.costs.realistic_total),
+      worst: round(payload.cost.costs.worst_case),
+    }
+  }
+
+  if (isDirectory) {
+    value.files = payload.files.slice(0, maxSections).map((file) => ({
+      path: file.rel,
+      tokens: file.tokens,
+      share: Number((file.share ?? 0).toFixed(3)),
+    }))
+  } else {
+    value.sections = sections.map((section) => ({
+      index: section.index,
+      title: section.title,
+      start_line: section.start_line ?? 0,
+      end_line: section.end_line ?? 0,
+      tokens: section.tokens,
+      share: Number((section.share ?? 0).toFixed(3)),
+    }))
+  }
+
+  if (advice) value.advice = advice
+  return value
+}
+
+function renderSummary(value) {
+  const badge = value.verdict === 'block' ? 'BLOCK' : value.verdict === 'warn' ? 'WARN' : 'ALLOW'
+  const perChar = value.kind === 'directory' ? '' : ` (${value.tok_per_char} tok/char)`
+  const lines = [
+    `[${badge}] ${value.path} — ${value.tokens.toLocaleString('en-US')} tokens${perChar}`,
+  ]
+  if (value.cost) {
+    lines.push(
+      `首次读取 ${money(value.cost.first_read, value.cost.currency)} + 携带 ${value.cost.turns} 轮 ${money(value.cost.resident, value.cost.currency)} = ${money(value.cost.total, value.cost.currency)}（最坏 ${money(value.cost.worst, value.cost.currency)}，${value.cost.window === 'peak' ? '高峰' : '空闲'}，${value.cost.model}）`,
+    )
+  }
+  if (value.reasons?.length) lines.push(`原因: ${value.reasons.join('; ')}`)
+  if (value.sections?.length) {
+    lines.push('分段（按 token 占比）:')
+    for (const section of value.sections) {
+      const range = section.start_line == null ? '-' : `${section.start_line}-${section.end_line}`
+      lines.push(`  #${section.index} ${(section.share * 100).toFixed(1)}% ${section.tokens.toLocaleString('en-US')} tok [${range}] ${section.title}`)
+    }
+  }
+  if (value.files?.length) {
+    lines.push('最贵的文件:')
+    for (const file of value.files) {
+      lines.push(`  ${(file.share * 100).toFixed(1)}% ${file.tokens.toLocaleString('en-US')} tok ${file.path}`)
+    }
+  }
+  if (value.advice) lines.push(`建议: ${value.advice.text}`)
+  for (const warning of value.warnings ?? []) lines.push(`! ${warning}`)
+  return lines.join('\n')
+}
+
+export function apply(ctx, config = {}) {
+  const defaults = {
+    defaultModel: config.defaultModel ?? 'deepseek-flash',
+    turns: Number(config.turns ?? 20),
+    maxSections: Number(config.maxSections ?? 8),
+    budget: config.budget ?? undefined,
+    projectDir: config.projectDir ?? undefined,
+  }
+
+  ctx.effect(() =>
+    ctx.tools.register(
+      defineTool({
+        name: 'token_gate',
+        description:
+          'Measure how many tokens a file or directory will cost BEFORE reading it: per-section token shares, first-read cost, cost of carrying it across later turns, and an allow/warn/block verdict. Call it before reading any large or unknown-size text file, then read only the sections that matter.',
+        parameters: {
+          path: {
+            type: 'string',
+            required: true,
+            description: 'File or directory to measure.',
+          },
+          turns: {
+            type: 'number',
+            description: 'How many later turns this content will stay in context; drives the resident-cost estimate. Defaults to the plugin config (20).',
+          },
+          model: {
+            type: 'string',
+            description: 'Price model: deepseek-flash or deepseek-v4-pro. Defaults to the plugin config.',
+          },
+          max_sections: {
+            type: 'integer',
+            description: 'How many of the largest sections (or files) to return. Defaults to the plugin config (8).',
+          },
+          enforce: {
+            type: 'boolean',
+            description: 'When true, the call fails instead of returning data if the verdict is block.',
+          },
+        },
+        output: {
+          schema: { type: 'object', additionalProperties: true },
+          render: (_args, value) => [{ type: 'text', text: renderSummary(value) }],
+        },
+        async execute(args) {
+          const api = await loadApi(defaults)
+          const target = String(args.path ?? '').trim()
+          if (!target) throw new Error('token_gate: path is required')
+
+          const payload = api.measure(target, {
+            model: args.model ?? defaults.defaultModel,
+            turns: args.turns ?? defaults.turns,
+            maxSections: args.max_sections ?? defaults.maxSections,
+            budget: defaults.budget,
+            spentToday: api.spentToday(),
+          })
+
+          api.recordEvent('agent_tool', payload)
+
+          if (args.enforce && payload.verdict.level === 'block') {
+            throw new Error(`token_gate blocked: ${payload.verdict.reasons.join('; ') || 'over threshold'}`)
+          }
+          return summarize(payload, Number(args.max_sections ?? defaults.maxSections))
+        },
+      }),
+    ),
+  )
+}

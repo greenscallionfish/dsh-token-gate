@@ -1,0 +1,7 @@
+{
+  "meta": {
+    "title": "读取前的 token 闸门",
+    "description": "在文件进入上下文之前测出它的 token 数与费用（首次读取 / 多轮携带 / 最坏情况），并给出放行、预警或拦截的判定。",
+    "detail": "docs/DETAIL.md"
+  }
+}

@@ -1,0 +1,10 @@
+{
+  "note": "token 阈值。warn=预警线（退出码 1），block=硬拦截（退出码 2）。可按场景选 profile。",
+  "profile": "default",
+  "profiles": {
+    "default": { "warn_tokens": 20000, "block_tokens": 200000 },
+    "chat": { "warn_tokens": 8000, "block_tokens": 60000 },
+    "agent": { "warn_tokens": 20000, "block_tokens": 200000 },
+    "batch": { "warn_tokens": 100000, "block_tokens": 900000 }
+  }
+}

@@ -1,0 +1,61 @@
+{
+  "name": "dsh-token-gate",
+  "version": "0.2.0",
+  "description": "Measure a file or directory's token count and DeepSeek cost before an agent reads it into context, with an allow/warn/block verdict.",
+  "type": "module",
+  "license": "MIT",
+  "keywords": [
+    "dsh",
+    "dsh-plugin",
+    "deepseek",
+    "tokenizer",
+    "token-count",
+    "cost",
+    "context"
+  ],
+  "engines": {
+    "node": ">=18"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/greenscallionfish/dsh-token-gate.git"
+  },
+  "bugs": {
+    "url": "https://github.com/greenscallionfish/dsh-token-gate/issues"
+  },
+  "homepage": "https://github.com/greenscallionfish/dsh-token-gate#readme",
+  "bin": {
+    "tokengate": "./src/cli.js"
+  },
+  "exports": {
+    ".": "./index.js",
+    "./cli": "./src/cli.js",
+    "./src/*": "./src/*",
+    "./package.json": "./package.json",
+    "./locale/*.json": "./locale/*.json",
+    "./icon": "./icon.svg"
+  },
+  "files": [
+    "index.js",
+    "cordis.patch.yml",
+    "src",
+    "data/prices.json",
+    "data/limits.json",
+    "locale/*.json",
+    "docs",
+    "icon.svg",
+    "README.md"
+  ],
+  "dsh": {
+    "bundle": {
+      "patch": "./cordis.patch.yml"
+    }
+  },
+  "scripts": {
+    "selftest": "node src/selftest.js",
+    "smoke": "node tools/smoke.mjs",
+    "fixture": "node tools/make-fixture.mjs",
+    "tokenizer": "node src/cli.js tokenizer",
+    "prepublishOnly": "node src/selftest.js && node tools/check-pack.mjs"
+  }
+}

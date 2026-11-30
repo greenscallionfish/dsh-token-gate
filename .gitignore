@@ -1,0 +1,20 @@
+.local/
+node_modules/
+_tg-home/
+_clone-test/
+
+# DeepSeek 官方词表：不随仓库/包分发，首次运行下载并校验
+data/tokenizer.json
+
+# 个人状态
+data/ledger.jsonl
+*.log
+
+# 生成物
+test/fixtures/report.html
+test/fixtures/*.json
+test/fixtures/_*.md
+
+# 系统杂物
+.DS_Store
+Thumbs.db

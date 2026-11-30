@@ -1,0 +1,31 @@
+{
+  "updated_at": "2026-11-30",
+  "source": "https://api-docs.deepseek.com/zh-cn/quick_start/pricing/",
+  "currency": "CNY",
+  "unit": "per 1M tokens",
+  "note": "空闲时段价格 = 高峰价格的一半。北京时间周一至周五（不含法定节假日）09:00-12:00、14:00-18:00 为高峰，其余为空闲。价格变动时改这个文件即可，代码不用动。holidays 填 YYYY-MM-DD。",
+  "peak_hours": {
+    "timezone": "Asia/Shanghai",
+    "weekdays": [1, 2, 3, 4, 5],
+    "windows": [["09:00", "12:00"], ["14:00", "18:00"]],
+    "holidays": []
+  },
+  "models": {
+    "deepseek-flash": {
+      "label": "DeepSeek-V4.1-Flash-1017",
+      "context": 1000000,
+      "max_output": 393216,
+      "cache_hit": { "off_peak": 0.02, "peak": 0.04 },
+      "cache_miss": { "off_peak": 1.0, "peak": 2.0 },
+      "output": { "off_peak": 4.0, "peak": 8.0 }
+    },
+    "deepseek-v4-pro": {
+      "label": "DeepSeek-V4-Pro-0813",
+      "context": 1000000,
+      "max_output": 393216,
+      "cache_hit": { "off_peak": 0.15, "peak": 0.3 },
+      "cache_miss": { "off_peak": 4.5, "peak": 9.0 },
+      "output": { "off_peak": 13.5, "peak": 27.0 }
+    }
+  }
+}
