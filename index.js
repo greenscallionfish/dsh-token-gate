@@ -479,6 +479,18 @@ export function apply(ctx, config = {}) {
     return record
   }
 
+  // Degrade loudly once, then stay quiet: a broken gate must not spam every read.
+  const warned = new Set()
+  const warnOnce = (message) => {
+    if (warned.has(message)) return
+    warned.add(message)
+    try {
+      ctx.logger?.warn?.(`token-gate: ${message}`)
+    } catch {
+      /* logging must never throw into the tool pipeline */
+    }
+  }
+
   ctx.on('tools/pre-execute', async (exec, next) => {
     if (exec.name !== 'read') return next()
     const args = exec.arguments ?? exec.args ?? {}
@@ -486,7 +498,26 @@ export function apply(ctx, config = {}) {
     if (typeof target !== 'string' || !target) return next()
     if (exec.signal?.aborted) return next()
 
-    const api = await loadApi(defaults)
+    // Fail open: a broken measurement layer must never block the agent from reading.
+    // (Observed when the plugin's own files move — loadApi throws and every read died.)
+    let api
+    try {
+      api = await loadApi(defaults)
+    } catch (error) {
+      warnOnce(`测量模块加载失败，本次读取直接放行：${String(error?.message ?? error)}`)
+      return next()
+    }
+
+    try {
+      return await decideRead({ api, exec, target, next })
+    } catch (error) {
+      warnOnce(`闸门判定失败，本次读取直接放行：${String(error?.message ?? error)}`)
+      return next()
+    }
+  })
+
+  /** The gate decision itself, separated so the caller can fail open around it. */
+  async function decideRead({ api, exec, target, next }) {
     const limits = api.loadLimits()
     const profile = limits.profiles?.[limits.profile ?? 'default'] ?? limits.profiles?.default ?? {}
     // A limits.json the user created wins over the bundle config, so editing thresholds
@@ -569,7 +600,7 @@ export function apply(ctx, config = {}) {
         zh: reason,
       },
     }
-  })
+  }
 
   ctx.effect(() =>
     ctx.tools.register(

@@ -4,6 +4,19 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.1] — 2026-11-30
+
+### Fixed
+
+- **闸门 fail-open**：测量模块加载失败（例如插件自身文件被移动、路径失效）时，闸门以前直接抛错，
+  导致 `read` 工具**全部失败**。现在改为：加载失败或判定异常时记录一次警告并放行，
+  绝不让计量组件故障阻断读取。新增回归测试 `tools/gate-failopen.mjs`（4 项）。
+
+### Verified
+
+- 真实场景复现：工作区改名后插件源码路径失效 → 修复前 `read` 报
+  `cannot load token-gate api`，修复后正常放行。
+
 ## [0.9.0] — 2026-11-30
 
 ### Added
