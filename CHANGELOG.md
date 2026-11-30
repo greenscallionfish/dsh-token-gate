@@ -4,6 +4,26 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] — 2026-11-30
+
+### Added
+
+- **读取闸门**：`read` 工具要读文件时先算 token。超过 `warnTokens`（默认 8,000）弹出
+  **DSH 原生确认框**，写明 token 数与费用；超过 `blockTokens`（默认 200,000）直接拒绝，
+  并提示用 `tokengate plan` 分段读。同一会话同一文件只问一次。
+- **左侧栏面板**：`sidebar.panellist` 增加「Token 用量」入口，点开是主区整块面板
+  （最近一次测量的大号 token 数、字符数、tok/char、上下文占比、三档费用、最贵文件、
+  最近记录、今日汇总、价格表状态），15 秒自动刷新。
+- `GET /plugins/dsh-token-gate/api/summary` 增加 `last`（最近一次测量详情）与 `context`。
+
+### Changed
+
+- 移除了输入框工具条上的芯片：它会和「全局/会话」分段器抢位置，视觉上不协调。
+
+### Fixed
+
+- 面板统计口径从"今日累计"改为"最近一次测量 + 今日汇总"两个层次。
+
 ## [0.4.0] — 2026-11-30
 
 ### Added

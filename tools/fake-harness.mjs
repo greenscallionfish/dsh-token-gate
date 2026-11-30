@@ -18,10 +18,19 @@ console.log('inject:', mod.inject)
 console.log('apply:', typeof mod.apply)
 
 let registered = null
+const handlers = new Map()
 const ctx = {
   effect(fn) {
     const dispose = fn()
     return () => dispose?.()
+  },
+  // Optional services (webServer) are absent here; skip those registrations.
+  inject(_services, _callback) {},
+  on(event, handler) {
+    const list = handlers.get(event) ?? []
+    list.push(handler)
+    handlers.set(event, list)
+    return () => {}
   },
   tools: {
     register(definition) {
@@ -93,4 +102,35 @@ try {
   console.log('\nenforce threw as expected:', error.message)
 } finally {
   unlinkSync(probePath)
+}
+
+// --- read gate ---
+const gate = handlers.get('tools/pre-execute')?.[0]
+if (!gate) {
+  console.log('\nFAIL: no tools/pre-execute listener registered')
+  process.exitCode = 1
+} else {
+  const nextAllow = async () => ({ kind: 'allow' })
+
+  const small = await gate({ name: 'read', arguments: { file_path: fixturePath }, signal: undefined }, nextAllow)
+  console.log('\ngate · small file (2.8k tok) ->', small.kind)
+
+  const midPath = new URL('test/fixtures/_gate_mid.md', root).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  writeFileSync(midPath, readFileSync(fixturePath, 'utf8').repeat(12), 'utf8')
+  const mid = await gate({ name: 'read', arguments: { file_path: midPath }, signal: undefined }, nextAllow)
+  console.log('gate · mid file (~33k tok) ->', mid.kind, '|', mid.reason?.slice(0, 70))
+
+  const again = await gate({ name: 'read', arguments: { file_path: midPath }, signal: undefined }, nextAllow)
+  console.log('gate · same file again ->', again.kind, '(应当不再重复询问)')
+
+  const hugePath = new URL('test/fixtures/_gate_huge.md', root).pathname.replace(/^\/([A-Za-z]:)/, '$1')
+  writeFileSync(hugePath, readFileSync(fixturePath, 'utf8').repeat(200), 'utf8')
+  const huge = await gate({ name: 'read', arguments: { file_path: hugePath }, signal: undefined }, nextAllow)
+  console.log('gate · huge file (558k tok) ->', huge.kind, '|', huge.reason?.slice(0, 60))
+
+  const other = await gate({ name: 'grep', arguments: { pattern: 'x' }, signal: undefined }, nextAllow)
+  console.log('gate · non-read tool ->', other.kind)
+
+  unlinkSync(midPath)
+  unlinkSync(hugePath)
 }

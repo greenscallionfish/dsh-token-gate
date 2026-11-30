@@ -1,12 +1,12 @@
-// Browser module for the token-gate chip.
+// Browser module for token-gate.
 //
-// Loaded by the DSH Web client module loader: the factory registers one React
-// component into the composer dock. Clicking the chip expands an inline panel with
-// today's tokens/cost, the most expensive files, and recent gate decisions — all read
-// from the plugin's own local endpoint (same origin, loopback only).
+// Registers one row in the left sidebar (`sidebar.panellist`) whose id addresses the
+// panel component in the layout's root-scoped `main` keyed slot. Clicking the row
+// opens a full statistics panel in the main area — no composer-toolbar chrome, so it
+// never competes with the send button or the 全局/会话 switch.
 //
-// Conventions from the harness UI rules: theme tokens only, no DOM outside the
-// component, timers cleaned up in the effect, no imports of Harness Client packages.
+// Data comes from the plugin's own loopback endpoint; nothing leaves the machine.
+// Conventions: theme tokens only, no DOM outside the component, timers cleaned up.
 
 window.__ModuleLoader__.load({
   id: 'dsh-token-gate',
@@ -19,6 +19,7 @@ window.__ModuleLoader__.load({
     const ENDPOINT = '/plugins/dsh-token-gate/api/summary';
     const REFRESH_MS = 15000;
 
+    const num = (value) => (Number.isFinite(value) ? value.toLocaleString('en-US') : '-');
     const money = (value) => {
       if (!Number.isFinite(value)) return '-';
       if (value === 0) return '¥0';
@@ -27,175 +28,58 @@ window.__ModuleLoader__.load({
       if (value < 1) return `¥${value.toFixed(3)}`;
       return `¥${value.toFixed(2)}`;
     };
+    const share = (value, total) => (total > 0 ? `${((value / total) * 100).toFixed(value / total < 0.01 ? 2 : 1)}%` : '—');
 
-    const count = (value) => (Number.isFinite(value) ? value.toLocaleString('en-US') : '-');
-
-    const truncate = (text, max) => {
-      const value = String(text ?? '');
-      return value.length > max ? `${value.slice(0, max - 1)}…` : value;
-    };
-
-    const styles = {
-      wrap: { display: 'flex', flexDirection: 'column', alignItems: 'flex-start', gap: 8, width: '100%' },
-      chip: {
-        display: 'inline-flex',
-        alignItems: 'center',
-        gap: 6,
-        padding: '4px 10px',
+    const t = {
+      page: { padding: '20px 24px', color: 'var(--dsw-alias-text-primary, inherit)', fontSize: 13, lineHeight: 1.6, maxWidth: 880 },
+      head: { display: 'flex', alignItems: 'baseline', justifyContent: 'space-between', gap: 12, marginBottom: 4 },
+      title: { fontSize: 16, fontWeight: 600, margin: 0 },
+      sub: { opacity: 0.6, fontSize: 12 },
+      hero: {
+        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.3))',
+        borderRadius: 12,
+        padding: '16px 18px',
+        background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.06))',
+        marginTop: 14,
+      },
+      big: { fontSize: 40, fontWeight: 650, lineHeight: 1.1, fontVariantNumeric: 'tabular-nums', letterSpacing: '-0.02em' },
+      bigUnit: { fontSize: 14, opacity: 0.6, marginLeft: 6, fontWeight: 400 },
+      heroMeta: { display: 'flex', flexWrap: 'wrap', gap: '6px 18px', marginTop: 10, fontSize: 12, opacity: 0.75 },
+      cards: { display: 'grid', gridTemplateColumns: 'repeat(auto-fit, minmax(150px, 1fr))', gap: 10, marginTop: 12 },
+      card: { border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.3))', borderRadius: 10, padding: '10px 12px' },
+      cardLabel: { fontSize: 11, opacity: 0.6 },
+      cardValue: { fontSize: 18, fontWeight: 600, fontVariantNumeric: 'tabular-nums' },
+      sectionTitle: { fontSize: 12, fontWeight: 600, opacity: 0.55, margin: '20px 0 6px', textTransform: 'uppercase', letterSpacing: '0.04em' },
+      table: { width: '100%', borderCollapse: 'collapse', fontVariantNumeric: 'tabular-nums' },
+      th: { textAlign: 'left', fontSize: 11, fontWeight: 600, opacity: 0.55, padding: '4px 6px', borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.3))' },
+      td: { padding: '5px 6px', borderBottom: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.18))', fontSize: 12 },
+      right: { textAlign: 'right' },
+      pill: (level) => ({
+        display: 'inline-block',
+        padding: '0 7px',
         borderRadius: 999,
-        border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.35))',
-        background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.08))',
-        color: 'var(--dsw-alias-text-primary, inherit)',
+        fontSize: 11,
+        color: '#fff',
+        background: level === 'block' ? '#e5484d' : level === 'warn' ? '#f2a900' : '#30a46c',
+      }),
+      button: {
         font: 'inherit',
         fontSize: 12,
-        lineHeight: 1.4,
+        padding: '3px 10px',
+        borderRadius: 999,
         cursor: 'pointer',
-      },
-      dot: (level) => ({
-        width: 7,
-        height: 7,
-        borderRadius: '50%',
-        background:
-          level === 'block'
-            ? '#e5484d'
-            : level === 'warn'
-              ? '#f2a900'
-              : 'var(--dsw-alias-success, #30a46c)',
-        flex: '0 0 auto',
-      }),
-      panel: {
-        width: '100%',
-        maxWidth: 560,
         border: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.35))',
-        borderRadius: 10,
-        padding: '10px 12px',
-        background: 'var(--dsw-alias-bg-secondary, rgba(128,128,128,0.06))',
-        color: 'var(--dsw-alias-text-primary, inherit)',
-        fontSize: 12,
-        lineHeight: 1.6,
+        background: 'transparent',
+        color: 'inherit',
       },
-      row: { display: 'flex', justifyContent: 'space-between', gap: 12 },
-      muted: { opacity: 0.65 },
-      table: { width: '100%', borderCollapse: 'collapse', marginTop: 6 },
-      th: { textAlign: 'left', fontWeight: 600, opacity: 0.6, padding: '2px 4px', fontSize: 11 },
-      td: { padding: '2px 4px', verticalAlign: 'top' },
-      num: { textAlign: 'right', fontVariantNumeric: 'tabular-nums' },
-      section: { marginTop: 8 },
+      note: { fontSize: 11, opacity: 0.55, marginTop: 18 },
+      error: { color: '#e5484d', fontSize: 12 },
     };
 
-    function StatRow({ label, value, hint }) {
-      return h(
-        'div',
-        { style: styles.row },
-        h('span', { style: styles.muted }, label),
-        h(
-          'span',
-          { style: { fontVariantNumeric: 'tabular-nums' }, title: hint ?? undefined },
-          value,
-        ),
-      );
-    }
-
-    function Panel({ data, onRefresh }) {
-      const today = data.today;
-      const all = data.all_time;
-      const verdictTotal = today.verdicts
-        ? today.verdicts.allow + today.verdicts.warn + today.verdicts.block
-        : 0;
-
-      return h(
-        'div',
-        { style: styles.panel },
-        h(
-          'div',
-          { style: styles.row },
-          h('strong', null, 'token-gate · 今日用量'),
-          h(
-            'button',
-            {
-              onClick: onRefresh,
-              style: { ...styles.chip, padding: '1px 8px', fontSize: 11 },
-              title: '重新读取本地账本',
-            },
-            '刷新',
-          ),
-        ),
-        h(StatRow, { label: '今日 token', value: count(today.tokens) }),
-        h(StatRow, { label: '今日费用', value: money(today.cost), hint: `价格窗口：${data.window === 'peak' ? '高峰' : '空闲'}` }),
-        h(StatRow, {
-          label: '今日裁定',
-          value: `${today.verdicts.allow} 放行 / ${today.verdicts.warn} 预警 / ${today.verdicts.block} 拦截`,
-        }),
-        h(StatRow, { label: '累计', value: `${count(all.tokens)} tok · ${money(all.cost)}` }),
-
-        data.by_file?.length
-          ? h(
-              'div',
-              { style: styles.section },
-              h('div', { style: styles.muted }, '最贵的文件'),
-              h(
-                'table',
-                { style: styles.table },
-                h(
-                  'thead',
-                  null,
-                  h(
-                    'tr',
-                    null,
-                    h('th', { style: styles.th }, '文件'),
-                    h('th', { style: { ...styles.th, ...styles.num } }, 'token'),
-                    h('th', { style: { ...styles.th, ...styles.num } }, '费用'),
-                  ),
-                ),
-                h(
-                  'tbody',
-                  null,
-                  data.by_file.slice(0, 4).map((file, index) =>
-                    h(
-                      'tr',
-                      { key: `file-${index}` },
-                      h('td', { style: styles.td, title: file.path }, truncate(file.path, 42)),
-                      h('td', { style: { ...styles.td, ...styles.num } }, count(file.tokens)),
-                      h('td', { style: { ...styles.td, ...styles.num } }, money(file.cost)),
-                    ),
-                  ),
-                ),
-              ),
-            )
-          : null,
-
-        data.recent?.length
-          ? h(
-              'div',
-              { style: styles.section },
-              h('div', { style: styles.muted }, '最近'),
-              ...data.recent.slice(0, 4).map((entry, index) =>
-                h(
-                  'div',
-                  { key: `recent-${index}`, style: styles.row },
-                  h(
-                    'span',
-                    { title: entry.path ?? undefined },
-                    `${entry.verdict ?? '-'} · ${truncate(entry.path ?? '(stdin)', 30)}`,
-                  ),
-                  h('span', { style: styles.num }, `${count(entry.tokens)} tok`),
-                ),
-              ),
-            )
-          : null,
-
-        h(
-          'div',
-          { style: { ...styles.section, ...styles.muted } },
-          `价格表 ${data.price_updated_at ?? '?'} · tokenizer ${data.tokenizer.ready ? (data.tokenizer.sha256_ok ? '已校验' : '校验失败') : '未就绪'}${data.price_stale_warning ? ' · 价格表已过期' : ''}`,
-        ),
-      );
-    }
-
-    function TokenGateChip() {
+    function useSummary() {
       const [data, setData] = useState(null);
       const [error, setError] = useState(null);
-      const [open, setOpen] = useState(false);
+      const [loading, setLoading] = useState(true);
 
       const load = useCallback(async () => {
         try {
@@ -205,6 +89,8 @@ window.__ModuleLoader__.load({
           setError(null);
         } catch (cause) {
           setError(String(cause?.message ?? cause));
+        } finally {
+          setLoading(false);
         }
       }, []);
 
@@ -221,41 +107,246 @@ window.__ModuleLoader__.load({
         };
       }, [load]);
 
-      const level =
-        data?.today?.verdicts?.block > 0 ? 'block' : data?.today?.verdicts?.warn > 0 ? 'warn' : 'allow';
-      const label = error
-        ? 'token 统计不可用'
-        : data
-          ? `今日 ${count(data.today.tokens)} tok · ${money(data.today.cost)}`
-          : 'token 统计加载中…';
+      return { data, error, loading, reload: load };
+    }
+
+    /** Sidebar row icon: a small bar chart. */
+    function TokenGateIcon() {
+      return h(
+        'svg',
+        {
+          viewBox: '0 0 24 24',
+          width: 20,
+          height: 20,
+          fill: 'none',
+          stroke: 'currentColor',
+          strokeWidth: 1.8,
+          strokeLinecap: 'round',
+          strokeLinejoin: 'round',
+          'aria-hidden': true,
+        },
+        h('path', { d: 'M4 20h16' }),
+        h('path', { d: 'M7.5 20v-5' }),
+        h('path', { d: 'M12 20V9' }),
+        h('path', { d: 'M16.5 20v-8' }),
+      );
+    }
+
+    function PriceCards({ data, tokens }) {
+      const modelName = data.model ?? Object.keys(data.models)[0];
+      const spec = data.models[modelName] ?? {};
+      const windowKey = data.window === 'peak' ? 'peak' : 'off_peak';
+      const miss = spec.cache_miss?.[windowKey] ?? 0;
+      const hit = spec.cache_hit?.[windowKey] ?? 0;
+      const first = (tokens / 1e6) * miss;
+      const resident = ((tokens * 20) / 1e6) * hit;
+      const worst = (tokens / 1e6) * (spec.cache_miss?.peak ?? miss);
 
       return h(
         'div',
-        { style: styles.wrap },
+        { style: t.cards },
         h(
-          'button',
-          {
-            style: styles.chip,
-            onClick: () => setOpen((value) => !value),
-            title: error ?? '点击查看 token 用量明细',
-            'aria-expanded': open,
-          },
-          h('span', { style: styles.dot(level) }),
-          h('span', null, label),
-          h('span', { style: { opacity: 0.6 } }, open ? '▾' : '▴'),
+          'div',
+          { style: t.card },
+          h('div', { style: t.cardLabel }, `首次读取（未命中 ${miss}/M · ${data.window === 'peak' ? '高峰' : '空闲'}）`),
+          h('div', { style: t.cardValue }, money(first)),
         ),
-        open ? (error ? h('div', { style: styles.panel }, `读取失败：${error}`) : data ? h(Panel, { data, onRefresh: load }) : null) : null,
+        h(
+          'div',
+          { style: t.card },
+          h('div', { style: t.cardLabel }, `携带 20 轮（命中 ${hit}/M）`),
+          h('div', { style: t.cardValue }, money(resident)),
+        ),
+        h(
+          'div',
+          { style: t.card },
+          h('div', { style: t.cardLabel }, '最坏情况（全程未命中）'),
+          h('div', { style: t.cardValue }, money(worst)),
+        ),
+      );
+    }
+
+    function RecentTable({ data }) {
+      if (!data.recent?.length) return h('div', { style: t.sub }, '还没有记录。');
+      return h(
+        'table',
+        { style: t.table },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            h('th', { style: t.th }, '时间'),
+            h('th', { style: t.th }, '类型'),
+            h('th', { style: t.th }, '文件'),
+            h('th', { style: { ...t.th, ...t.right } }, 'token'),
+            h('th', { style: { ...t.th, ...t.right } }, '费用'),
+            h('th', { style: t.th }, '裁定'),
+          ),
+        ),
+        h(
+          'tbody',
+          null,
+          data.recent.slice(0, 10).map((entry, index) =>
+            h(
+              'tr',
+              { key: `r-${index}` },
+              h('td', { style: t.td }, new Date(entry.ts).toLocaleTimeString('zh-CN', { hour12: false })),
+              h('td', { style: t.td }, entry.kind ?? '-'),
+              h('td', { style: t.td, title: entry.path ?? '' }, String(entry.path ?? '(stdin)').replace(/^.*[\\/]/, '')),
+              h('td', { style: { ...t.td, ...t.right } }, num(entry.tokens)),
+              h('td', { style: { ...t.td, ...t.right } }, money(entry.cost)),
+              h('td', { style: t.td }, h('span', { style: t.pill(entry.verdict) }, entry.verdict ?? '-')),
+            ),
+          ),
+        ),
+      );
+    }
+
+    function FileTable({ data }) {
+      if (!data.by_file?.length) return h('div', { style: t.sub }, '还没有记录。');
+      const total = data.all_time?.tokens ?? 0;
+      return h(
+        'table',
+        { style: t.table },
+        h(
+          'thead',
+          null,
+          h(
+            'tr',
+            null,
+            h('th', { style: t.th }, '文件'),
+            h('th', { style: { ...t.th, ...t.right } }, 'token'),
+            h('th', { style: { ...t.th, ...t.right } }, '占比'),
+            h('th', { style: { ...t.th, ...t.right } }, '费用'),
+            h('th', { style: { ...t.th, ...t.right } }, '次数'),
+          ),
+        ),
+        h(
+          'tbody',
+          null,
+          data.by_file.slice(0, 8).map((file, index) =>
+            h(
+              'tr',
+              { key: `f-${index}` },
+              h('td', { style: t.td, title: file.path }, String(file.path ?? '').replace(/^.*[\\/]/, '') || '(stdin)'),
+              h('td', { style: { ...t.td, ...t.right } }, num(file.tokens)),
+              h('td', { style: { ...t.td, ...t.right } }, share(file.tokens, total)),
+              h('td', { style: { ...t.td, ...t.right } }, money(file.cost)),
+              h('td', { style: { ...t.td, ...t.right } }, num(file.count)),
+            ),
+          ),
+        ),
+      );
+    }
+
+    function TokenGatePanel() {
+      const { data, error, loading, reload } = useSummary();
+
+      if (loading) return h('div', { style: t.page }, h('div', { style: t.sub }, '正在读取本地账本…'));
+      if (error)
+        return h(
+          'div',
+          { style: t.page },
+          h('div', { style: t.error }, `读取统计失败：${error}`),
+          h('div', { style: t.sub }, '插件可能刚重启，稍后点「刷新」重试。'),
+        );
+      if (!data) return h('div', { style: t.page }, h('div', { style: t.sub }, '暂无数据。'));
+
+      const last = data.last;
+      const tokens = last?.tokens ?? 0;
+      const context = data.context ?? 0;
+
+      return h(
+        'div',
+        { style: t.page },
+        h(
+          'div',
+          { style: t.head },
+          h('h1', { style: t.title }, 'Token 用量'),
+          h(
+            'button',
+            { style: t.button, onClick: reload, title: '重新读取本地账本' },
+            '刷新',
+          ),
+        ),
+        h(
+          'div',
+          { style: t.sub },
+          `机制：读之前先算清楚，超阈值弹确认 · 价格表 ${data.price_updated_at ?? '?'} · ${data.window === 'peak' ? '高峰时段' : '空闲时段'}`,
+        ),
+
+        h(
+          'div',
+          { style: t.hero },
+          h('div', { style: t.cardLabel }, last ? `最近一次测量 · ${String(last.path ?? '').replace(/^.*[\\/]/, '')}` : '最近一次测量'),
+          h(
+            'div',
+            { style: t.big },
+            last ? num(tokens) : '—',
+            h('span', { style: t.bigUnit }, 'tokens'),
+          ),
+          h(
+            'div',
+            { style: t.heroMeta },
+            h('span', null, `字符 ${num(last?.chars ?? 0)}`),
+            h('span', null, `约 ${(last?.tok_per_char ?? 0).toFixed(2)} 字符 / token`),
+            context ? h('span', null, `占上下文 ${share(tokens, context)}`) : null,
+            context ? h('span', null, `相当于 ${(tokens / context).toFixed(3)} 个上下文`) : null,
+            last?.verdict ? h('span', { style: t.pill(last.verdict) }, last.verdict) : null,
+          ),
+        ),
+
+        h('div', { style: t.sectionTitle }, '费用估算（按最近一次测量的 token 数）'),
+        h(PriceCards, { data, tokens }),
+
+        h('div', { style: t.sectionTitle }, '今日'),
+        h(
+          'div',
+          { style: t.cards },
+          h('div', { style: t.card }, h('div', { style: t.cardLabel }, 'token'), h('div', { style: t.cardValue }, num(data.today.tokens))),
+          h('div', { style: t.card }, h('div', { style: t.cardLabel }, '费用'), h('div', { style: t.cardValue }, money(data.today.cost))),
+          h(
+            'div',
+            { style: t.card },
+            h('div', { style: t.cardLabel }, '裁定（放行/预警/拦截）'),
+            h(
+              'div',
+              { style: t.cardValue },
+              `${data.today.verdicts.allow}/${data.today.verdicts.warn}/${data.today.verdicts.block}`,
+            ),
+          ),
+          h('div', { style: t.card }, h('div', { style: t.cardLabel }, '累计费用'), h('div', { style: t.cardValue }, money(data.all_time.cost))),
+        ),
+
+        h('div', { style: t.sectionTitle }, '最贵的文件'),
+        h(FileTable, { data }),
+
+        h('div', { style: t.sectionTitle }, '最近记录'),
+        h(RecentTable, { data }),
+
+        h(
+          'div',
+          { style: t.note },
+          `tokenizer ${data.tokenizer.ready ? (data.tokenizer.sha256_ok ? '已就绪并校验通过' : '校验失败') : '未就绪'} · 阈值 ${Object.entries(data.limits ?? {}).map(([k, v]) => `${k}=${v.warn_tokens}/${v.block_tokens}`).join(' · ') || '默认'}`,
+          data.price_stale_warning ? ` · ${data.price_stale_warning}` : '',
+        ),
       );
     }
 
     return {
       inject: ['slots'],
       apply(ctx) {
-        ctx.slots.inject('conversation.composer.dock', () =>
+        // Left sidebar row; its id addresses the panel below.
+        ctx.slots.inject('sidebar.panellist', () =>
           ctx.slots.register(
-            { name: 'conversation.composer.dock', id: 'token-gate-chip', order: 90 },
-            TokenGateChip,
+            { name: 'sidebar.panellist', id: 'dsh-token-gate', order: 90, label: 'Token 用量' },
+            TokenGateIcon,
           ),
+        );
+        ctx.slots.inject('main', () =>
+          ctx.slots.register({ name: 'main', key: 'dsh-token-gate' }, TokenGatePanel),
         );
       },
     };

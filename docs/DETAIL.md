@@ -8,10 +8,14 @@
 
 `token_gate` 把这件事提前到读之前：
 
-- **token 数**：用 DeepSeek 官方 `tokenizer.json`（byte-level BPE，词表 128000）在本地精确计数，不联网、不调 API、不花钱。
-- **分段占比**：Markdown 按标题、纯文本按段落切分，告诉你钱主要花在哪几段。
-- **三档报价**：首次读取（缓存未命中）、携带 N 轮（缓存命中价）、最坏情况（高峰且全程不命中）。
-- **判定**：超过预警线记 `warn`，超过硬阈值、超过模型上下文、或超出当日预算记 `block`。
+- **读取闸门**：模型要读文件时先算 token。超过 `warnTokens`（默认 8,000）弹出 DSH 原生确认框，
+  写明「约 33,492 token，首次约 ¥0.03，携带 20 轮约 ¥0.05」；超过 `blockTokens`（默认 200,000）
+  直接拒绝并提示改用分段读。同一会话同一文件只问一次。
+- **左侧栏面板**：侧栏多一个「Token 用量」入口，点开是一整块统计面板——最近一次测量的大号
+  token 数、字符数、tok/char、上下文占比、三档费用、最贵文件、最近记录、价格表状态。
+- **分段与计划**：Markdown 按标题、纯文本按段落切分，告诉你钱主要花在哪几段。
+- **三档报价**：首次读取（缓存未命中）、携带 N 轮（缓存命中价）、最坏情况。
+- **重复内容检测**：规范化后完全相同的段落计入冗余，报告「实际信息量」。
 
 ## 怎么用
 
@@ -50,11 +54,11 @@ config:
   defaultModel: deepseek-flash
   turns: 20
   maxSections: 8
-  budget: 2.0          # 可选，当日预算（元）
+  warnTokens: 8000        # 超过它，读取前弹确认
+  blockTokens: 200000     # 超过它，直接拒绝
+  budget: 2.0             # 可选，当日预算（元），用于 token_gate 工具的裁定
   projectDir: D:/path/to/dsh-token-gate   # 可选，token-gate 源码目录
 ```
-
-`judge` 逻辑与阈值在 token-gate 项目的 `data/limits.json`，价格表在 `data/prices.json`。
 
 ## 限制
 

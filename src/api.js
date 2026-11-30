@@ -334,6 +334,36 @@ export function spentToday() {
   }
 }
 
+/** Fast path for the read gate: no sections, no duplicate scan — just tokens and money. */
+export function quickQuote(target, { model = null, turns = 20, date = new Date() } = {}) {
+  const prices = loadPrices(PRICES_FILE);
+  const tk = getTokenizer();
+  const src = sourceFromPath(target);
+  if (src.meta.binary) return { binary: true, path: src.meta.path, tokens: 0, chars: 0 };
+  const tokens = tk.count(src.text);
+  const cost = quote(prices, { model: model ?? defaultModel(prices), tokens, turns, date });
+  return {
+    binary: false,
+    path: src.meta.path,
+    name: src.meta.name,
+    tokens,
+    chars: src.text.length,
+    cost,
+  };
+}
+
+/** Record a gate decision that never became a read (ask/deny). */
+export function recordGate({ path: filePath, tokens = 0, chars = 0, cost = 0, verdict = "warn", reason = null }) {
+  try {
+    appendLedger(
+      { kind: "gate", path: filePath ?? null, tokens, chars, cost, verdict, reason, model: null, window: null },
+      ledgerFile(),
+    );
+  } catch {
+    /* the gate must never fail because the ledger is unwritable */
+  }
+}
+
 /**
  * Snapshot for the Web page / any local consumer: nothing session-specific,
  * just what the ledger and the price table currently say.
@@ -347,6 +377,10 @@ export function statsSnapshot({ model = null, recent = 8, topFiles = 8, days = 1
   const all = summarize(entries);
   const todaySum = summarize(entries, { since: today });
   const now = new Date();
+
+  const recentEntries = entries.slice(-recent).reverse();
+  const lastMeasured = [...entries].reverse().find((entry) => (entry.chars ?? 0) > 0) ?? null;
+  const spec = prices.models[model ?? defaultModel(prices)] ?? Object.values(prices.models)[0];
 
   return {
     schema: 1,
@@ -376,11 +410,24 @@ export function statsSnapshot({ model = null, recent = 8, topFiles = 8, days = 1
     all_time: { events: all.events, tokens: all.tokens, cost: all.cost, verdicts: all.verdicts },
     by_day: all.byDay.slice(-days),
     by_file: all.byFile.slice(0, topFiles),
-    recent: entries.slice(-recent).reverse().map((entry) => ({
+    context: spec?.context ?? null,
+    last: lastMeasured
+      ? {
+          ts: lastMeasured.ts,
+          path: lastMeasured.path ?? null,
+          tokens: lastMeasured.tokens ?? 0,
+          chars: lastMeasured.chars ?? 0,
+          tok_per_char: lastMeasured.chars ? (lastMeasured.tokens ?? 0) / lastMeasured.chars : 0,
+          verdict: lastMeasured.verdict ?? null,
+          cost: lastMeasured.cost ?? 0,
+        }
+      : null,
+    recent: recentEntries.map((entry) => ({
       ts: entry.ts,
       kind: entry.kind ?? null,
       path: entry.path ?? null,
       tokens: entry.tokens ?? 0,
+      chars: entry.chars ?? 0,
       cost: entry.cost ?? 0,
       verdict: entry.verdict ?? null,
     })),

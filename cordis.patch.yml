@@ -1,7 +1,10 @@
-﻿- insert:
+- insert:
     - id: token-gate-tool
       name: 'dsh-token-gate'
       config:
         defaultModel: deepseek-flash
         turns: 20
         maxSections: 8
+        # 高于 warnTokens 的读取会弹原生确认；高于 blockTokens 直接拒绝
+        warnTokens: 8000
+        blockTokens: 200000

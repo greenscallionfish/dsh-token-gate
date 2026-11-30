@@ -4,9 +4,9 @@
 // imported in-process — never spawned — because the harness sandbox denies a child
 // process whose stdio is piped.
 
-import { existsSync } from 'node:fs'
+import { existsSync, statSync } from 'node:fs'
 import { createRequire } from 'node:module'
-import { dirname, join, resolve } from 'node:path'
+import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const name = 'token-gate-tool'
@@ -231,6 +231,98 @@ export function apply(ctx, config = {}) {
         },
       }),
     )
+  })
+
+  // Read gate: measure a file before the `read` tool pulls it into context, and above
+  // the warning threshold let the harness ask the user. Deny only above the hard cap.
+  const askedOnce = new Map()
+  const measured = new Map()
+  const CACHE_MS = 5 * 60 * 1000
+
+  function measureForGate(api, target, warn) {
+    let stat
+    try {
+      stat = statSync(target)
+    } catch {
+      return null
+    }
+    if (!stat.isFile()) return null
+    // Below this size the file cannot reach the warning threshold (~3 bytes per token).
+    if (stat.size < warn * 3) return null
+
+    const stamp = `${stat.size}:${stat.mtimeMs}`
+    const cached = measured.get(target)
+    if (cached && cached.stamp === stamp && Date.now() - cached.at < CACHE_MS) return cached
+
+    const fresh = api.quickQuote(target, { model: defaults.defaultModel, turns: defaults.turns })
+    if (!fresh || fresh.binary) return null
+    const record = { ...fresh, stamp, at: Date.now() }
+    measured.set(target, record)
+    if (measured.size > 200) measured.delete(measured.keys().next().value)
+    return record
+  }
+
+  ctx.on('tools/pre-execute', async (exec, next) => {
+    if (exec.name !== 'read') return next()
+    const args = exec.arguments ?? exec.args ?? {}
+    const target = args.file_path ?? args.path
+    if (typeof target !== 'string' || !target) return next()
+    if (exec.signal?.aborted) return next()
+
+    const api = await loadApi(defaults)
+    const limits = api.loadLimits()
+    const profile = limits.profiles?.[limits.profile ?? 'default'] ?? limits.profiles?.default ?? {}
+    const warn = Number(config.warnTokens ?? profile.warn_tokens ?? 8000)
+    const block = Number(config.blockTokens ?? profile.block_tokens ?? 200000)
+
+    const hit = measureForGate(api, target, warn)
+    if (!hit || hit.tokens < warn) return next()
+    if (exec.signal?.aborted) return next()
+
+    const costs = hit.cost?.costs ?? {}
+    const money = (value) =>
+      typeof value === 'number' ? (value < 0.01 ? `¥${Number(value.toPrecision(2))}` : `¥${value.toFixed(2)}`) : '¥?'
+    const name = hit.name ?? basename(hit.path)
+
+    if (hit.tokens >= block) {
+      api.recordGate({
+        path: hit.path,
+        tokens: hit.tokens,
+        chars: hit.chars,
+        cost: costs.realistic_total ?? 0,
+        verdict: 'block',
+        reason: 'over block threshold',
+      })
+      return {
+        kind: 'deny',
+        reason: `token-gate 拦下 ${name}：约 ${hit.tokens.toLocaleString('en-US')} token，超过硬阈值 ${block.toLocaleString('en-US')}。请用 tokengate plan "${hit.path}" --budget 8000 拿到分段计划，只读需要的行。`,
+      }
+    }
+
+    // Ask once per session per file: repeated reads of the same document should not nag.
+    const dedupe = `${exec.agent?.session?.id ?? exec.agent?.id ?? 'global'}|${hit.path}`
+    if (askedOnce.has(dedupe)) return next()
+    askedOnce.set(dedupe, Date.now())
+    if (askedOnce.size > 500) askedOnce.delete(askedOnce.keys().next().value)
+
+    api.recordGate({
+      path: hit.path,
+      tokens: hit.tokens,
+      chars: hit.chars,
+      cost: costs.realistic_total ?? 0,
+      verdict: 'warn',
+      reason: 'over warn threshold',
+    })
+
+    const reason = `读取 ${name} 约 ${hit.tokens.toLocaleString('en-US')} token（首次约 ${money(costs.read_cache_miss)}，携带 ${hit.cost?.turns ?? defaults.turns} 轮约 ${money(costs.realistic_total)}）。是否继续读取？`
+    return {
+      kind: 'ask',
+      reason,
+      displayReason: {
+        en: `Read ${name}? about ${hit.tokens.toLocaleString('en-US')} tokens, ~${money(costs.read_cache_miss)} for the first read.`,
+        zh: reason,
+      },
+    }
   })
 
   ctx.effect(() =>
