@@ -76,7 +76,10 @@ async function loadApi(config) {
   let lastError = null
   for (const candidate of candidates) {
     try {
-      apiModule = await import(pathToFileURL(candidate).href)
+      // Cache-bust: re-enabling the bundle must load the current sources, not the
+      // module generation Node cached on first import.
+      const href = `${pathToFileURL(candidate).href}?v=${Date.now()}`
+      apiModule = await import(href)
       return apiModule
     } catch (error) {
       lastError = error
