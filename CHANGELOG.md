@@ -4,6 +4,26 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.1] — 2026-11-30
+
+### Verified
+
+- **与真实 API 校准：8 类样本全部 0.00% 误差**（中文散文 / 英文技术 / 中英混排 / 代码 /
+  表格 / 数字与日期 / 长段落 / 标点密集）。本地计数与 `usage.prompt_tokens` 逐条一致，
+  可以直接当计价依据。换模型或换 tokenizer 后需重跑 `tokengate calibrate`。
+
+### Fixed
+
+- 段级重复未被识别：1000 次重复的文档会让计划挑出几十份同样的段落。
+  现在按内容指纹去重，挑的是文档真实结构。
+- `plan` 在超大文件上会打印几千个行号区间：现在收敛为前 8 个区间 + 15 行表格。
+- PDF 判据过严：短文本层被误判为「不可靠」，改为可读字符数 + 替换字符比例双重判断。
+
+### Added
+
+- `tools/acceptance.mjs`：发布前验收套件（23 项，覆盖采样精度、费用算术、媒体解析、
+  编码边界、规划行为、幂等性）。
+
 ## [0.8.0] — 2026-11-30
 
 ### Added

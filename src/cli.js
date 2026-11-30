@@ -28,7 +28,7 @@ const HELP = `token-gate ${VERSION} — 读之前先知道要花多少钱
   tokengate price                       当前价格表与峰谷状态
   tokengate info                        tokenizer 与配置自检信息
   tokengate tokenizer                   查看 tokenizer 状态（--force 重新下载并校验）
-  tokengate calibrate                   用 DeepSeek API 校准本地计数（需 key）
+  tokengate calibrate                   用 DeepSeek API 校准本地计数（需 key；--extended 加对抗样本）
   tokengate selftest                    内置金标准自检
 
 常用选项:
@@ -663,7 +663,12 @@ function cmdInfo({ flags }) {
 
 async function cmdCalibrate({ flags }) {
   const { calibrate } = await import("./calibrate.js");
-  return calibrate({ model: flags.model ? String(flags.model) : undefined, file: flags.file ? path.resolve(String(flags.file)) : null, json: Boolean(flags.json) });
+  return calibrate({
+    model: flags.model ? String(flags.model) : undefined,
+    file: flags.file ? path.resolve(String(flags.file)) : null,
+    json: Boolean(flags.json),
+    extended: Boolean(flags.extended),
+  });
 }
 
 async function cmdSelftest() {

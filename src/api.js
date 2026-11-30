@@ -134,7 +134,7 @@ function buildPayload({ text, meta, tk, prices, model, turns, date, sectionOpts 
         strategy: seg.strategy,
         omitted: seg.omitted,
       },
-      sections: seg.sections.map(({ index, kind, title, start_line, end_line, chars, tokens, share }) => ({
+      sections: seg.sections.map(({ index, kind, title, start_line, end_line, chars, tokens, share, hash, has_table }) => ({
         index,
         kind,
         title,
@@ -143,6 +143,8 @@ function buildPayload({ text, meta, tk, prices, model, turns, date, sectionOpts 
         chars,
         tokens,
         share,
+        hash,
+        has_table,
       })),
       cost: quote(prices, { model, tokens: seg.total, turns, date }),
       verdict: null,
@@ -469,8 +471,12 @@ export function measureUpload(upload, { model = null, turns = 20, date = new Dat
     const tk = getTokenizer();
     const tokens = extracted ? tk.count(extracted.text) : 0;
     const cost = tokens ? quote(prices, { model: resolvedModel, tokens, turns, date }) : null;
-    // Chinese PDFs with embedded CID fonts extract as garbage; say so instead of lying.
-    const meaningful = extracted && extracted.text.replace(/[\s\p{P}]/gu, "").length > 20;
+    // Chinese PDFs with embedded CID fonts extract as replacement characters or as a
+    // handful of glyph codes; treat "almost nothing readable" as unreliable rather than
+    // reporting a confidently wrong number.
+    const readable = extracted ? extracted.text.replace(/[\s\p{P}]/gu, "") : "";
+    const replacementRatio = extracted ? (extracted.text.match(/\uFFFD/g) ?? []).length / Math.max(extracted.text.length, 1) : 0;
+    const meaningful = readable.length >= 8 && replacementRatio < 0.1;
     return {
       kind: "pdf",
       mode: meaningful ? "exact" : "unreliable",

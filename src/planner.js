@@ -62,10 +62,22 @@ function mergeRanges(picked) {
   return ranges;
 }
 
-export function planRead({ sections, totalTokens, budget, mode = "value", duplicates = null }) {
+export function planRead({ sections, totalTokens, budget, mode = "value", duplicates = null, maxPicked = 40 }) {
   const redundant = redundantLines(duplicates);
   const usable = sections.filter((section) => section.start_line != null && section.kind !== "rest");
-  const scored = usable.map((section, position) => ({ ...section, ...scoreSection(section, position, usable.length, redundant) }));
+
+  // Section-level repeats add nothing: keep the first occurrence, skip the rest.
+  const seen = new Set();
+  const deduped = [];
+  for (const section of usable) {
+    if (section.hash) {
+      if (seen.has(section.hash)) continue;
+      seen.add(section.hash);
+    }
+    deduped.push(section);
+  }
+
+  const scored = deduped.map((section, position) => ({ ...section, ...scoreSection(section, position, deduped.length, redundant) }));
 
   const limit = Math.max(0, Number(budget) || 0);
   const unlimited = limit <= 0;
@@ -83,11 +95,12 @@ export function planRead({ sections, totalTokens, budget, mode = "value", duplic
       if (acc >= limit) break;
     }
   } else {
-    const order = [...scored].sort((a, b) => b.score - a.score || a.tokens - b.tokens);
+    const order = [...scored].sort((a, b) => b.score - a.score || b.tokens - a.tokens);
     let acc = 0;
     for (const section of order) {
       if (section.isRedundant) continue;
       if (acc + section.tokens > limit) continue;
+      if (picked.length >= Math.max(1, maxPicked)) break;
       picked.push(section);
       acc += section.tokens;
       if (acc >= limit) break;

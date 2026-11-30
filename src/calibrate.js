@@ -6,7 +6,7 @@
 // difference isolates the tokens of our text. Cost of a run: a few hundred tokens.
 
 import fs from "node:fs";
-import { loadDefaultTokenizer } from "./tokenizer.js";
+import { getTokenizer } from "./api.js";
 
 const KEY_FILE = new URL("../.local/key.txt", import.meta.url);
 const BASE_URL = "https://api.deepseek.com";
@@ -59,6 +59,32 @@ const SAMPLES = [
   },
 ];
 
+/**
+ * Adversarial cases on top of the normal samples: emoji, ZWJ sequences, base64 blobs,
+ * a newline-free megabyte-scale line, CJK extension B, combining marks, RTL text,
+ * zero-width characters, special-token look-alikes. These are the inputs most likely
+ * to diverge between a hand-written BPE and the server.
+ */
+const EXTENDED_SAMPLES = [
+  { label: "纯 emoji", text: "😀😁😂🤣😃😄😅😆😉😊" },
+  { label: "ZWJ 家庭 emoji", text: "👨‍👩‍👧‍👦👩‍💻🧑‍🚀" },
+  { label: "旗帜 + 肤色", text: "🇨🇳🇯🇵👍🏽👩🏽‍🚀" },
+  { label: "base64 块", text: "aGVsbG8gd29ybGQhIFRoaXMgaXMgYSBiYXNlNjQgYmxvYg==".repeat(3) },
+  { label: "超长单行", text: "x".repeat(2000) },
+  { label: "CJK 扩展 B", text: "𠀀𠀁𠀂𠀃𪚥" },
+  { label: "组合变音符号", text: "e\u0301a\u0300o\u0308 n\u0303" },
+  { label: "阿拉伯文 RTL", text: "مرحبا بالعالم هذا اختبار" },
+  { label: "全角半角混排", text: "ＡＢＣ１２３ａｂｃ！＃＄" },
+  { label: "压缩 JSON", text: '{"a":1,"b":[1,2,3],"c":{"d":"中文"}}'.repeat(4) },
+  { label: "HTML 标签", text: "<div class='x'><p>文本</p></div>".repeat(4) },
+  { label: "CRLF 换行", text: "第一行\r\n第二行\r\n第三行" },
+  { label: "制表符缩进", text: "\t\t代码缩进\n\t\t\t更深" },
+  { label: "特殊 token 字样", text: "<｜begin▁of▁sentence｜>hello" },
+  { label: "零宽字符", text: "a\u200bb\u200cc\u200dd" },
+  { label: "罕见符号区", text: "𝕬𝖓𝖙𝖎𝖖𝖚𝖆 Ⓐⓑⓒ ① ² ½" },
+  { label: "纯空白换行", text: "\n\n\n\n\n\n\n\n\n\n" },
+];
+
 async function promptTokens({ key, model, content }) {
   const res = await fetch(`${BASE_URL}/chat/completions`, {
     method: "POST",
@@ -85,7 +111,7 @@ async function promptTokens({ key, model, content }) {
   return body.usage;
 }
 
-export async function calibrate({ model = "deepseek-flash", file = null, json = false } = {}) {
+export async function calibrate({ model = "deepseek-flash", file = null, json = false, extended = false } = {}) {
   const key = loadKey();
   if (!key) {
     console.error("没找到 API key。二选一：");
@@ -94,8 +120,8 @@ export async function calibrate({ model = "deepseek-flash", file = null, json = 
     return 3;
   }
 
-  const tk = loadDefaultTokenizer();
-  let samples = SAMPLES;
+  const tk = getTokenizer();
+  let samples = extended ? [...SAMPLES, ...EXTENDED_SAMPLES] : SAMPLES;
   if (file) {
     const text = fs.readFileSync(file, "utf8");
     samples = text

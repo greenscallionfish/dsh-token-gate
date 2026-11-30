@@ -131,11 +131,14 @@ export function renderPlan(payload, plan, costs) {
     lines.push(`重复  : ${d.duplicateGroups} 组 / ${num(d.duplicateParagraphs)} 段，冗余 ${num(d.redundantTokens)} token（${pct(d.redundantRatio)}），已排除`);
   }
   if (plan.ranges.length) {
-    lines.push(`范围  : ${plan.ranges.map(([a, b]) => `${a}–${b}`).join("、")}`);
+    const shown = plan.ranges.slice(0, 8).map(([a, b]) => `${a}–${b}`).join("、");
+    const more = plan.ranges.length > 8 ? ` …（共 ${plan.ranges.length} 个区间）` : "";
+    lines.push(`范围  : ${shown}${more}`);
   }
   if (plan.picked.length) {
     lines.push("");
-    const rows = plan.picked.map((s, i) => [
+    const maxRows = 15;
+    const rows = plan.picked.slice(0, maxRows).map((s, i) => [
       String(i + 1),
       `${s.start_line}–${s.end_line}`,
       num(s.tokens),
@@ -143,6 +146,9 @@ export function renderPlan(payload, plan, costs) {
       s.title.length > 42 ? `${s.title.slice(0, 41)}…` : s.title,
     ]);
     lines.push(table(["#", "行号", "token", "理由", "标题"], rows, ["right", "right", "right", "left", "left"]));
+    if (plan.picked.length > maxRows) {
+      lines.push(`  … 还有 ${plan.picked.length - maxRows} 段未列出（用 --json 拿完整计划）`);
+    }
   }
   return lines.join("\n");
 }

@@ -2,6 +2,7 @@
 
 import fs from "node:fs";
 import path from "node:path";
+import { createHash } from "node:crypto";
 
 const MAX_DEFAULT = 512 * 1024 * 1024; // refuse to load files bigger than this
 
@@ -181,6 +182,8 @@ export function buildSections(text, tokenizer, { window = 3000, keep = 24 } = {}
       tokens: s.tokens,
       share: s.share,
       has_table: Boolean(s.hasTable),
+      // Content fingerprint so the planner can drop repeated sections without the text.
+      hash: s.text ? createHash("sha1").update(s.text.replace(/\s+/g, " ").trim()).digest("hex").slice(0, 16) : null,
       text: s.text,
     })),
     omitted,
