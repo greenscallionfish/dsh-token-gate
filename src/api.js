@@ -8,6 +8,10 @@ import { Tokenizer } from "./tokenizer.js";
 import { loadPrices, defaultModel, quote, formatMoney, priceWarning } from "./pricing.js";
 import { readTextFile, buildSections, analyzeDirectory, humanBytes } from "./meter.js";
 import { num, pct } from "./report.js";
+import { findDuplicates } from "./duplicates.js";
+import { planRead } from "./planner.js";
+
+export { planRead };
 import { appendLedger, readLedger, summarize, todayBeijing } from "./ledger.js";
 import { resolveTokenizer, ensureTokenizer, verifyFile, TOKENIZER_URL, TOKENIZER_SHA256 } from "./tokenizer-source.js";
 import { userPaths, userOverride } from "./paths.js";
@@ -172,6 +176,16 @@ export function analyzeText(text, meta, ctx) {
   if (cost.context && built.tokens > cost.context * 0.8) {
     payload.warnings.push(`已占用模型上下文的 ${pct(built.tokens / cost.context)}`);
   }
+
+  if (ctx.duplicates !== false) {
+    const duplicates = findDuplicates(text, tk, { totalTokens: built.tokens });
+    payload.duplicates = duplicates;
+    payload.totals.redundant_tokens = duplicates.redundantTokens;
+    payload.totals.redundant_ratio = duplicates.redundantRatio;
+    if (duplicates.redundantRatio > 0.2) {
+      payload.warnings.push(`重复内容占 ${pct(duplicates.redundantRatio)}（${num(duplicates.redundantTokens)} token），实际信息量约 ${num(built.tokens - duplicates.redundantTokens)} token`);
+    }
+  }
   return payload;
 }
 
@@ -265,8 +279,7 @@ export function measure(target, opts = {}) {
     block: opts.block,
     budget: opts.budget,
     spentToday: opts.spentToday ?? 0,
-    sectionOpts: { window: 3000, keep: opts.keep ?? 60 },
-    maxFileMb: opts.maxFileMb,
+    sectionOpts: { window: 3000, keep: opts.keep ?? 60 },    maxFileMb: opts.maxFileMb,
     ignore: opts.ignore,
   };
 

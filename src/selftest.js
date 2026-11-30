@@ -3,6 +3,8 @@ import { pathToFileURL } from "node:url";
 import { prepareTokenizer, getTokenizer } from "./api.js";
 import { fromByteChars, toByteChars } from "./bytes.js";
 import { buildSections } from "./meter.js";
+import { findDuplicates } from "./duplicates.js";
+import { planRead } from "./planner.js";
 import { isPeak, quote, loadPrices } from "./pricing.js";
 
 export async function selftest() {
@@ -60,6 +62,23 @@ export async function selftest() {
   const md = ["# 标题", "", "正文一", "", "## 小节", "", "正文二", "", "### 小节2", "正文三"].join("\n");
   const seg = buildSections(md, tk);
   check("Markdown 标题分段", seg.strategy === "headings" && seg.sections.length >= 3, `${seg.strategy}/${seg.sections.length} 段`);
+
+  // 9. Duplicate detection: one paragraph repeated verbatim must be reported.
+  const repeated = "这是第一段内容，用来测试重复检测是否有效，这句话必须足够长，才会被当成可去重的段落来计算冗余 token。";
+  const dupText = [repeated, "", "另一段完全不同的内容，用来确认不会误报。", "", repeated].join("\n");
+  const dup = findDuplicates(dupText, tk);
+  check("重复检测：识别出 1 组重复", dup.duplicateGroups === 1 && dup.redundantTokens > 0, `groups=${dup.duplicateGroups}, redundant=${dup.redundantTokens}`);
+
+  // 10. Reading plan must respect the budget and emit executable line ranges.
+  const planText = Array.from({ length: 12 }, (_, i) => `## 小节 ${i + 1}\n\n这是第 ${i + 1} 小节的内容，用来验证预算规划是否遵守上限。`).join("\n\n");
+  const planSeg = buildSections(planText, tk, { keep: 1000 });
+  const plan = planRead({ sections: planSeg.sections, totalTokens: planSeg.total, budget: 60, mode: "value" });
+  check("规划：选中 token 不超预算", plan.picked_tokens <= 60 || plan.picked.length === 1, `${plan.picked_tokens}/${plan.budget}`);
+  check(
+    "规划：输出可执行行号区间",
+    plan.ranges.length > 0 && plan.ranges.every(([a, b]) => a >= 1 && b >= a),
+    JSON.stringify(plan.ranges.slice(0, 4)),
+  );
 
   const passed = results.filter((r) => r.ok).length;
   console.log(`selftest: ${passed}/${results.length} 通过`);

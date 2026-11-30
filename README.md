@@ -63,11 +63,15 @@ node src/cli.js meter .\test\fixtures\sample-doc.md
 # 2) 看一个目录里谁最贵
 node src/cli.js meter D:\some\project --ignore data,tokenizer --top 20
 
-# 3) 闸门模式：超阈值就非 0 退出，可以接进任何脚本/agent
+# 3) 读之前先规划，再受控读取（不整份读）
+node src/cli.js plan .\big-report.md --budget 1200
+node src/cli.js read .\big-report.md --budget 1200
+
+# 4) 闸门模式：超阈值就非 0 退出，可以接进任何脚本/agent
 node src/cli.js guard .\big-report.md --profile chat
 if ($LASTEXITCODE -eq 2) { Write-Output "别读，先看看分段" }
 
-# 4) 词表状态 / 重新下载校验
+# 5) 词表状态 / 重新下载校验
 node src/cli.js tokenizer            # 显示来源与校验结果
 node src/cli.js tokenizer --force    # 强制重新下载并校验
 ```
@@ -91,6 +95,53 @@ token : 2,791  （本地 BPE 实测，tok/char 0.53）
 提示: 只读 token 最多的 6 段（第 5、8、11、14、16、18 段）约 1,100 token，占全文 39.4%，可省 1,691 token
 ```
 
+## 读取计划：该读哪几行
+
+光说"2,791 token"没用，于是有了 `plan`：
+
+```powershell
+node src/cli.js plan .\spec.md --budget 1200
+```
+
+```
+读取计划 · spec.md
+文件  : spec.md · 11.6 KB · 3,640 token
+预算  : 1,200 token（value 模式）
+选中  : 7 段 · 898 token（覆盖 24.7%）
+省下  : 2,742 token（75.3%） · 首次读取 ¥0.0036 → ¥0.0009，省 ¥0.0027
+重复  : 4 组 / 28 段，冗余 1,715 token（61.4%），已排除
+范围  : 31–40、49–54、135–150、174–189、197–220、258–263
+
+ #     行号  token  理由       标题
+--  -------  -----  ---------  -----------------------------------------
+ 1    31–40     97  结构/代码  ### 方式一：装进 DSH（给使用者）
+ 2   135–150    178  结构/代码  ## 阈值
+ 3   174–189    254  结构/代码  ### 已接好：`token_gate` 工具（DSH 插件）
+```
+
+`read` 则直接按计划输出内容，可以当"受控版的 cat"：
+
+```powershell
+node src/cli.js read .\spec.md --budget 1200
+```
+
+```
+[token-gate] spec.md · 7 段 / 6 个区间 · 898/3,640 token（24.7%）
+   31| ### 方式一：装进 DSH（给使用者）
+   32| 在 DSH 的 Plugins → Add plugin 里填：
+   ...
+[token-gate] 已省略 18 段（2,742 token），其中 5 段为重复内容；用 tokengate plan 可看完整分段
+```
+
+**评分逻辑**（`--mode value`，默认）：结构（标题）+2、代码 +1、表格 +2、开头 +2、前 20% +1、重复 −10。
+嫌太聪明就用 `--mode head`，老老实实从开头顺读。
+
+### 重复内容检测
+
+规范化（去空白、去列表符号、统一大小写）后**完全相同**的段落会被统计出来。这不是小事：本仓的示例文档 61.4% 的内容是重复的，`meter` 会直接告诉你"实际信息量只有 1,076 token"。
+
+保守起见只做整段精确比对，不做模糊相似度——宁可漏报，也不把不同的内容说成重复。
+
 ## 为什么是「三档报价」
 
 同一份文本，费用完全取决于两件事：**当时是不是高峰**、**这份内容会不会一直躺在上下文里**。
@@ -109,6 +160,8 @@ token : 2,791  （本地 BPE 实测，tok/char 0.53）
 |---|---|---|
 | `count <文件\|->` | 只算 token，适合管道/脚本 | 0/1/2 |
 | `meter <文件\|目录…>` | 分段 + 三档报价 + 裁定 | 0/1/2 |
+| `plan <文件>` | **读取计划**：预算内该读哪几行、为什么 | 0 |
+| `read <文件>` | **受控读取**：只输出计划内的片段（带行号） | 0 |
 | `guard <文件\|->` | 纯闸门，默认只打一行结论 | 0/1/2 |
 | `stats` | 账本汇总（`--today` / `--since` / `--until`） | 0 |
 | `price` | 当前价格表 + 此刻属于高峰还是空闲 | 0 |

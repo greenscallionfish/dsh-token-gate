@@ -97,34 +97,11 @@ const money = (value, currency = 'CNY') => {
 
 const round = (value) => Number(Number(value ?? 0).toFixed(6))
 
-function buildAdvice(payload, sections) {
-  const total = payload.totals.tokens
-  if (!total) return null
-  const ranked = sections.filter((s) => s.kind !== 'rest').sort((a, b) => b.tokens - a.tokens)
-  if (!ranked.length) return null
-  const target = Math.min(Math.round(total * 0.4), 60_000)
-  let acc = 0
-  const picked = []
-  for (const section of ranked) {
-    if (acc + section.tokens > target) break
-    acc += section.tokens
-    picked.push(section.index)
-  }
-  if (!picked.length || picked.length === ranked.length) return null
-  return {
-    read_sections: picked,
-    tokens: acc,
-    share: Number((acc / total).toFixed(3)),
-    text: `读第 ${picked.slice(0, 8).join('、')}${picked.length > 8 ? '…' : ''} 段即可覆盖 ${((acc / total) * 100).toFixed(0)}% 内容（约 ${acc.toLocaleString('en-US')} token），不必整份读`,
-  }
-}
-
-function summarize(payload, maxSections) {
+function summarize(payload, maxSections, plan) {
   const isDirectory = payload.mode === 'directory'
   // The agent wants the most expensive sections first, not document order.
   const ranked = isDirectory ? [] : [...payload.sections].sort((a, b) => b.tokens - a.tokens)
   const sections = ranked.slice(0, maxSections)
-  const advice = isDirectory ? null : buildAdvice(payload, payload.sections)
 
   // Only defined keys: the canonical value must be lossless JSON (no `undefined`).
   const value = {
@@ -168,7 +145,24 @@ function summarize(payload, maxSections) {
     }))
   }
 
-  if (advice) value.advice = advice
+  if (plan && plan.picked.length) {
+    value.plan = {
+      mode: plan.mode,
+      budget: plan.budget,
+      ranges: plan.ranges,
+      tokens: plan.picked_tokens,
+      coverage: Number((plan.coverage ?? 0).toFixed(3)),
+      saved: plan.saved_tokens,
+      skipped_sections: plan.skipped_sections,
+    }
+  }
+  if (payload.duplicates && payload.duplicates.duplicateGroups) {
+    value.duplicates = {
+      groups: payload.duplicates.duplicateGroups,
+      redundant_tokens: payload.duplicates.redundantTokens,
+      ratio: Number((payload.duplicates.redundantRatio ?? 0).toFixed(3)),
+    }
+  }
   return value
 }
 
@@ -197,7 +191,17 @@ function renderSummary(value) {
       lines.push(`  ${(file.share * 100).toFixed(1)}% ${file.tokens.toLocaleString('en-US')} tok ${file.path}`)
     }
   }
-  if (value.advice) lines.push(`建议: ${value.advice.text}`)
+  if (value.plan?.ranges?.length) {
+    const ranges = value.plan.ranges.map(([a, b]) => (a === b ? `${a}` : `${a}-${b}`)).join(', ')
+    lines.push(
+      `建议读: 行 ${ranges}（${value.plan.tokens.toLocaleString('en-US')} tok，占 ${(value.plan.coverage * 100).toFixed(0)}%，省 ${value.plan.saved.toLocaleString('en-US')} tok）`,
+    )
+  }
+  if (value.duplicates && value.duplicates.ratio > 0.1) {
+    lines.push(
+      `重复: ${value.duplicates.groups} 组，冗余 ${value.duplicates.redundant_tokens.toLocaleString('en-US')} tok（${(value.duplicates.ratio * 100).toFixed(0)}%）`,
+    )
+  }
   for (const warning of value.warnings ?? []) lines.push(`! ${warning}`)
   return lines.join('\n')
 }
@@ -235,6 +239,10 @@ export function apply(ctx, config = {}) {
             type: 'integer',
             description: 'How many of the largest sections (or files) to return. Defaults to the plugin config (8).',
           },
+          budget: {
+            type: 'integer',
+            description: 'Token budget for the recommended reading plan. Default 8000.',
+          },
           enforce: {
             type: 'boolean',
             description: 'When true, the call fails instead of returning data if the verdict is block.',
@@ -253,6 +261,8 @@ export function apply(ctx, config = {}) {
             model: args.model ?? defaults.defaultModel,
             turns: args.turns ?? defaults.turns,
             maxSections: args.max_sections ?? defaults.maxSections,
+            // Planning needs every section, not just the ones we return.
+            keep: 1_000_000,
             budget: defaults.budget,
             spentToday: api.spentToday(),
           })
@@ -262,7 +272,19 @@ export function apply(ctx, config = {}) {
           if (args.enforce && payload.verdict.level === 'block') {
             throw new Error(`token_gate blocked: ${payload.verdict.reasons.join('; ') || 'over threshold'}`)
           }
-          return summarize(payload, Number(args.max_sections ?? defaults.maxSections))
+
+          let plan = null
+          if (payload.mode !== 'directory' && payload.totals.tokens > 0) {
+            plan = api.planRead({
+              sections: payload.sections,
+              totalTokens: payload.totals.tokens,
+              budget: Number(args.budget ?? 8000),
+              mode: 'value',
+              duplicates: payload.duplicates ?? null,
+            })
+          }
+
+          return summarize(payload, Number(args.max_sections ?? defaults.maxSections), plan)
         },
       }),
     ),

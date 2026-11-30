@@ -112,6 +112,51 @@ export function renderSliceHint(payload, budget = 8000) {
   return `提示: 只读 token 最多的 ${picked.length} 段（第 ${picked.slice(0, 8).join("、")}${picked.length > 8 ? "…" : ""} 段）约 ${num(acc)} token，占全文 ${pct(acc / total)}，可省 ${num(total - acc)} token`;
 }
 
+export function renderPlan(payload, plan, costs) {
+  const lines = [];
+  lines.push(`读取计划 · ${payload.file.name}`);
+  lines.push(`文件  : ${payload.file.path} · ${payload.file.size_human} · ${num(payload.totals.tokens)} token`);
+  lines.push(`预算  : ${plan.unlimited ? "不限（读全部非重复内容）" : `${num(plan.budget)} token`}（${plan.mode} 模式）`);
+  lines.push(
+    `选中  : ${plan.picked.length} 段 · ${num(plan.picked_tokens)} token（覆盖 ${pct(plan.coverage)}）`,
+  );
+  lines.push(
+    `省下  : ${num(plan.saved_tokens)} token（${pct(plan.saved_ratio)}）` +
+      (costs
+        ? ` · 首次读取 ${money(costs.full)} → ${money(costs.picked)}，省 ${money(costs.saved)}`
+        : ""),
+  );
+  if (payload.duplicates && payload.duplicates.duplicateGroups) {
+    const d = payload.duplicates;
+    lines.push(`重复  : ${d.duplicateGroups} 组 / ${num(d.duplicateParagraphs)} 段，冗余 ${num(d.redundantTokens)} token（${pct(d.redundantRatio)}），已排除`);
+  }
+  if (plan.ranges.length) {
+    lines.push(`范围  : ${plan.ranges.map(([a, b]) => `${a}–${b}`).join("、")}`);
+  }
+  if (plan.picked.length) {
+    lines.push("");
+    const rows = plan.picked.map((s, i) => [
+      String(i + 1),
+      `${s.start_line}–${s.end_line}`,
+      num(s.tokens),
+      s.reasons.join("/") || "-",
+      s.title.length > 42 ? `${s.title.slice(0, 41)}…` : s.title,
+    ]);
+    lines.push(table(["#", "行号", "token", "理由", "标题"], rows, ["right", "right", "right", "left", "left"]));
+  }
+  return lines.join("\n");
+}
+
+export function renderReadHeader(file, plan) {
+  return `[token-gate] ${file.name} · ${plan.picked.length} 段 / ${plan.ranges.length} 个区间 · ${num(plan.picked_tokens)}/${num(plan.source_tokens)} token（${pct(plan.coverage)}）`;
+}
+
+export function renderReadFooter(plan) {
+  if (!plan.skipped_sections) return "";
+  const dup = plan.excluded_duplicate_sections ? `，其中 ${plan.excluded_duplicate_sections} 段为重复内容` : "";
+  return `[token-gate] 已省略 ${plan.skipped_sections} 段（${num(plan.skipped_tokens)} token）${dup}；用 tokengate plan 可看完整分段`;
+}
+
 export function renderDirectory(payload, { top = 25 } = {}) {
   const head = [
     `目录  : ${payload.root}`,

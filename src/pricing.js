@@ -58,7 +58,6 @@ export function quote(
   { model, tokens, turns = 20, date = new Date(), outputTokens = 0, level = null },
 ) {
   const spec = modelSpec(prices, model);
-  const wide = !!date; // placeholder, keep signature stable
   const peakNow = level ? level === "peak" : isPeak(date, prices);
 
   const pick = (bucket, peak) => (peak ? bucket.peak : bucket.off_peak ?? bucket.offPeak);

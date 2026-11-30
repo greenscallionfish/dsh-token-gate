@@ -18,12 +18,18 @@
 模型侧只有一个工具：
 
 ```
-token_gate(path: "D:/docs/spec.md")                       # 单文件
-token_gate(path: "D:/project", max_sections: 10)          # 目录，按文件排序
-token_gate(path: "D:/big.json", tokens 很大时, enforce: true)  # 判 block 时让调用直接失败
+token_gate(path: "D:/docs/spec.md")                        # 单文件
+token_gate(path: "D:/docs/spec.md", budget: 1200)          # 附带预算内的读取计划
+token_gate(path: "D:/project", max_sections: 10)           # 目录，按文件排序
+token_gate(path: "D:/big.json", enforce: true)             # 判 block 时让调用直接失败
 ```
 
-典型流程：先 `token_gate` 拿分段表 → 只读 token 占比最高的两三段 → 需要细节再补读。
+返回值里最重要的两样：
+
+- `plan.ranges`：预算内该读的行号区间，例如 `[[31,40],[135,150]]`，模型可以照着读；
+- `duplicates`：规范化后完全相同的段落统计，告诉你多少 token 是纯冗余。
+
+典型流程：先 `token_gate` 拿 plan → 只读那几个区间 → 需要细节再补读。
 
 ## 参数
 

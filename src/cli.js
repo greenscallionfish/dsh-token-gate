@@ -7,7 +7,8 @@ import path from "node:path";
 import { fileURLToPath } from "node:url";
 import { loadPrices, defaultModel, quote, isPeak, beijingClock, formatMoney } from "./pricing.js";
 import { readTextFile, decodeBuffer, buildSections, humanBytes, analyzeDirectory } from "./meter.js";
-import { renderText, renderHTML, renderDirectory, table, num, pct } from "./report.js";
+import { renderText, renderHTML, renderDirectory, renderPlan, renderReadHeader, renderReadFooter, table, num, pct } from "./report.js";
+import { planRead } from "./planner.js";
 import { appendLedger, readLedger, summarize, todayBeijing, ledgerPath } from "./ledger.js";
 import { VERSION, decide, analyzeText, sourceFromPath, analyzeDirectoryPayload, loadLimits, prepareTokenizer, tokenizerStatus, getTokenizer, PRICES_FILE } from "./api.js";
 import { userPaths } from "./paths.js";
@@ -20,6 +21,8 @@ const HELP = `token-gate ${VERSION} — 读之前先知道要花多少钱
 用法:
   tokengate count   <文件|->            只算 token（适合脚本/管道）
   tokengate meter   <文件...>           完整报告：分段 + 成本 + 裁定
+  tokengate plan    <文件>              读之前规划：预算内该读哪几段（含行号）
+  tokengate read    <文件>              受控读取：只输出预算内的片段（带行号）
   tokengate guard   <文件|->            闸门：超阈值非 0 退出，可接进 agent 流程
   tokengate stats                       账本汇总（今天/某段时间/某文件）
   tokengate price                       当前价格表与峰谷状态
@@ -40,6 +43,8 @@ const HELP = `token-gate ${VERSION} — 读之前先知道要花多少钱
   --block <n>           覆盖硬阈值（token）
   --budget <cny>        今日预算上限，超出直接拦
   --top <n>             文本报告里最多显示多少段，默认 18
+  --budget <n>          读取计划/受控读取的 token 预算，默认取预警线（8000）
+  --mode <head|value>   规划模式：head 从开头顺读；value 按信息密度挑（默认）
   --html <file>         额外写出一份单文件 HTML 报告
   --max-file-mb <n>     目录模式下超过 n MB 的文件跳过，默认 32
   --ignore <a,b>        目录模式下按路径子串忽略，例如 node_modules,data
@@ -364,6 +369,139 @@ async function cmdGuard({ positionals, flags }) {
   return payload.verdict.level === "block" ? 2 : payload.verdict.level === "warn" ? 1 : 0;
 }
 
+function planBudget(flags, limits) {
+  if (flags.budget != null) return Number(flags.budget);
+  const profile = limits.profiles?.[flags.profile] ?? limits.profiles?.[limits.profile ?? "default"];
+  return Number(profile?.warn_tokens ?? 8000);
+}
+
+/** Shared setup for plan/read: full segmentation, duplicates, budget decision, costs. */
+function buildPlan(target, flags) {
+  const prices = loadPrices(flags.prices ? path.resolve(String(flags.prices)) : PRICES_FILE);
+  const limits = limitsFrom(flags);
+  const model = String(flags.model ?? defaultModel(prices));
+  const turns = Number(flags.turns ?? 20);
+  const date = flags.date ? new Date(String(flags.date)) : new Date();
+
+  if (fs.statSync(target).isDirectory()) {
+    die(`${target} 是目录；plan/read 只接受单文件，目录请先用 meter 看哪个文件最贵`);
+  }
+
+  const src = sourceFromPath(target);
+  if (src.meta.binary) die(`${target} 看起来是二进制文件，token-gate 只处理纯文本`);
+
+  const tk = getTokenizer();
+  const payload = analyzeText(src.text, src.meta, {
+    tk,
+    prices,
+    limits,
+    model,
+    turns,
+    date,
+    profile: flags.profile,
+    sectionOpts: { window: Number(flags.window ?? 3000), keep: 100000 },
+  });
+
+  const plan = planRead({
+    sections: payload.sections,
+    totalTokens: payload.totals.tokens,
+    budget: planBudget(flags, limits),
+    mode: String(flags.mode ?? "value"),
+    duplicates: payload.duplicates,
+  });
+
+  const full = quote(prices, { model, tokens: payload.totals.tokens, turns, date });
+  const picked = quote(prices, { model, tokens: plan.picked_tokens, turns, date });
+  const costs = {
+    full: full.costs.read_cache_miss,
+    picked: picked.costs.read_cache_miss,
+    saved: full.costs.read_cache_miss - picked.costs.read_cache_miss,
+    full_turns: full.costs.realistic_total,
+    picked_turns: picked.costs.realistic_total,
+  };
+
+  return { src, payload, plan, costs, picked };
+}
+
+async function cmdPlan({ positionals, flags }) {
+  const target = positionals[0];
+  if (!target) die("plan 需要一个文件路径");
+  const { payload, plan, costs, picked } = buildPlan(target, flags);
+
+  const out = {
+    schema: 1,
+    tool: "token-gate",
+    version: VERSION,
+    generated_at: new Date().toISOString(),
+    file: payload.file,
+    totals: payload.totals,
+    duplicates: payload.duplicates,
+    plan,
+    costs,
+  };
+  if (flags.json) emitJSON(out, flags);
+  else console.log(renderPlan(payload, plan, costs));
+
+  const ledgerFile = flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath();
+  safeLedger(
+    ledgerEvent("plan", payload, {
+      tokens: plan.picked_tokens,
+      cost: picked.costs.realistic_total,
+      saved_tokens: plan.saved_tokens,
+    }),
+    ledgerFile,
+  );
+  return 0;
+}
+
+async function cmdRead({ positionals, flags }) {
+  const target = positionals[0];
+  if (!target) die("read 需要一个文件路径");
+  const { src, payload, plan, costs, picked } = buildPlan(target, flags);
+
+  const lines = src.text.split(/\r\n|\n|\r/);
+  const slices = [];
+  for (const [start, end] of plan.ranges) {
+    for (let line = start; line <= end; line++) {
+      slices.push(`${String(line).padStart(5)}| ${lines[line - 1] ?? ""}`);
+    }
+  }
+  const body = slices.join("\n");
+
+  if (flags.json) {
+    emitJSON(
+      {
+        schema: 1,
+        tool: "token-gate",
+        version: VERSION,
+        generated_at: new Date().toISOString(),
+        file: payload.file,
+        totals: payload.totals,
+        plan,
+        costs,
+        text: body,
+      },
+      flags,
+    );
+  } else {
+    console.log(renderReadHeader(payload.file, plan));
+    console.log(body);
+    const footer = renderReadFooter(plan);
+    if (footer) console.log(footer);
+  }
+
+  const ledgerFile = flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath();
+  safeLedger(
+    ledgerEvent("read", payload, {
+      tokens: plan.picked_tokens,
+      cost: picked.costs.realistic_total,
+      saved_tokens: plan.saved_tokens,
+    }),
+    ledgerFile,
+  );
+  return 0;
+}
+
 async function cmdStats({ flags }) {
   const ledgerFile = flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath();
   const entries = readLedger(ledgerFile);
@@ -499,7 +637,7 @@ async function main() {
     return 0;
   }
 
-  const needsTokenizer = ["count", "meter", "guard", "calibrate", "selftest", "info"].includes(cmd);
+  const needsTokenizer = ["count", "meter", "guard", "plan", "read", "calibrate", "selftest", "info"].includes(cmd);
   if (needsTokenizer) {
     try {
       await prepareTokenizer({ explicitPath: flags.tokenizer ? path.resolve(String(flags.tokenizer)) : null, onStatus: (m) => console.error(`tokengate: ${m}`) });
@@ -513,6 +651,10 @@ async function main() {
       return cmdCount({ positionals, flags });
     case "meter":
       return cmdMeter({ positionals, flags });
+    case "plan":
+      return cmdPlan({ positionals, flags });
+    case "read":
+      return cmdRead({ positionals, flags });
     case "guard":
       return cmdGuard({ positionals, flags });
     case "stats":

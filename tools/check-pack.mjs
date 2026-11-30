@@ -3,6 +3,7 @@
 // and nothing in the shipped code imports outside the package.
 import fs from "node:fs";
 import path from "node:path";
+import { spawnSync } from "node:child_process";
 import { fileURLToPath } from "node:url";
 
 const root = fileURLToPath(new URL("..", import.meta.url));
@@ -63,6 +64,13 @@ for (const file of shipped) {
 console.log(`package: ${pkg.name}@${pkg.version}`);
 console.log(`shipped files: ${pkg.files.join(", ")}`);
 for (const note of notes) console.log(`  · ${note}`);
+
+// Every shipped module must at least parse: a syntax error in a file no test imports
+// (calibrate.js was one) otherwise ships silently.
+for (const file of shipped) {
+  const result = spawnSync(process.execPath, ["--check", path.join(root, file)], { stdio: "ignore" });
+  if (result.status !== 0) problems.push(`语法错误: ${file}`);
+}
 
 if (problems.length) {
   console.error("\n发现 %d 个问题:", problems.length);

@@ -128,7 +128,7 @@ export function buildSections(text, tokenizer, { window = 3000, keep = 24 } = {}
       const blockLines = buf;
       const blockText = blockLines.join("\n");
       if (blockText.trim()) {
-        const pieces = windowSplit(blockLines, window);
+        const pieces = windowSplit(blockLines, window, startLine);
         for (const p of pieces) raw.push(p);
       }
       buf = [];
@@ -180,13 +180,14 @@ export function buildSections(text, tokenizer, { window = 3000, keep = 24 } = {}
       chars: s.chars,
       tokens: s.tokens,
       share: s.share,
+      has_table: Boolean(s.hasTable),
       text: s.text,
     })),
     omitted,
   };
 }
 
-function windowSplit(blockLines, window) {
+function windowSplit(blockLines, window, baseLine = 0) {
   const out = [];
   let chunk = [];
   let chars = 0;
@@ -197,10 +198,11 @@ function windowSplit(blockLines, window) {
     if (text.trim()) {
       out.push({
         kind: "paragraph",
-        title: `第 ${start + 1}–${endLine + 1} 行`,
-        startLine: start,
-        endLine,
+        title: `第 ${baseLine + start + 1}–${baseLine + endLine + 1} 行`,
+        startLine: baseLine + start,
+        endLine: baseLine + endLine,
         chars: text.length,
+        hasTable: chunk.filter((l) => (l.match(/\|/g) || []).length >= 2).length >= 2,
         text,
       });
     }
@@ -215,7 +217,7 @@ function windowSplit(blockLines, window) {
       start = i + 1;
     }
   }
-  push(blockLines.length - 1 + start);
+  push(blockLines.length - 1);
   return out;
 }
 
@@ -224,12 +226,14 @@ function makeSection(kind, title, startLine, endLine, lines, isHeading) {
   const hasFence = slice.some((l) => FENCE_RE.test(l));
   const codeLines = countCodeLines(slice);
   const realKind = isHeading ? (codeLines / Math.max(slice.length, 1) > 0.5 ? "code" : "heading") : kind;
+  const pipeLines = slice.filter((l) => (l.match(/\|/g) || []).length >= 2).length;
   return {
     kind: hasFence && realKind === "heading" ? "heading+code" : realKind,
     title,
     startLine,
     endLine,
     chars: slice.join("\n").length,
+    hasTable: pipeLines >= 2,
     text: slice.join("\n"),
   };
 }

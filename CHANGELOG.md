@@ -4,6 +4,24 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.3.0] — 2026-11-30
+
+### Added
+
+- `tokengate plan <文件>`：在预算内给出**可执行的读取计划**——该读哪几行、每段为什么值得读、
+  省下多少 token 与多少钱。`--mode head` 从开头顺读，`--mode value`（默认）按信息密度挑选。
+- `tokengate read <文件>`：受控读取，只输出计划内的片段（带行号），并在末尾说明省略了多少。
+  agent 可以用它替代"整份读"。
+- **重复内容检测**：规范化后完全相同的段落会被识别并排除，报告冗余 token 占比与"实际信息量"。
+  这通常是最省钱的发现——示例文档里 61% 是重复内容。
+- `token_gate` 工具新增 `budget` 参数，返回值里带 `plan.ranges`（行号区间），
+  模型可以直接照着读。
+
+### Fixed
+
+- 段落模式的分段给出了**块内相对行号**而不是文件行号，导致计划里的行号全是 `1–1`。
+- 无标题的纯散文在 `value` 模式下评分退化为 0，会退化成"挑最小的段落"。
+
 ## [0.2.0] — 2026-11-30
 
 ### Added
