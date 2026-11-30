@@ -14,7 +14,9 @@ import { sniff, extractZipText, extractPdfText, mediaDuration, estimateVideoFram
 
 export { planRead };
 import { appendLedger, readLedger, summarize, todayBeijing } from "./ledger.js";
-import { resolveTokenizer, ensureTokenizer, verifyFile, TOKENIZER_URL, TOKENIZER_SHA256 } from "./tokenizer-source.js";
+import { resolveTokenizer, ensureTokenizer, verifyFile, TOKENIZER_URL, TOKENIZER_SHA256, checkTokenizerUpdate } from "./tokenizer-source.js";
+
+export { checkTokenizerUpdate };
 import { userPaths, userOverride } from "./paths.js";
 
 const pkg = JSON.parse(fs.readFileSync(new URL("../package.json", import.meta.url), "utf8"));

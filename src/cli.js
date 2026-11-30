@@ -28,6 +28,7 @@ const HELP = `token-gate ${VERSION} — 读之前先知道要花多少钱
   tokengate price                       当前价格表与峰谷状态
   tokengate info                        tokenizer 与配置自检信息
   tokengate tokenizer                   查看 tokenizer 状态（--force 重新下载并校验）
+  tokengate check-update                检查官方词表与价格表是否已更新
   tokengate calibrate                   用 DeepSeek API 校准本地计数（需 key；--extended 加对抗样本）
   tokengate selftest                    内置金标准自检
 
@@ -550,6 +551,45 @@ async function cmdRead({ positionals, flags }) {
   return 0;
 }
 
+async function cmdCheckUpdate({ flags }) {
+  const { checkTokenizerUpdate } = await import("./tokenizer-source.js");
+  const { priceAgeDays, loadPrices } = await import("./pricing.js");
+  const status = tokenizerStatus();
+  const update = await checkTokenizerUpdate();
+  const prices = loadPrices(flags.prices ? path.resolve(String(flags.prices)) : PRICES_FILE);
+  const age = priceAgeDays(prices);
+
+  const report = {
+    schema: 1,
+    local: { path: status.path, source: status.source, verified: Boolean(status.ok) },
+    upstream: update,
+    prices: { updated_at: prices.updated_at ?? null, age_days: age, stale: age != null && age > 30 },
+  };
+
+  if (flags.json) {
+    emitJSON(report, flags);
+    return 0;
+  }
+
+  console.log(`本地词表 : ${status.path ?? "(未就绪)"} · 来源 ${status.source ?? "-"} · 校验 ${status.ok ? "通过" : "失败"}`);
+  if (update.ok) {
+    console.log(
+      `上游归档 : ${update.remote_archive_bytes.toLocaleString()} 字节${update.last_modified ? ` · ${update.last_modified}` : ""}`,
+    );
+    console.log(
+      update.changed
+        ? `状态     : ⚠ 官方词表已变化（本地基线 ${update.local_archive_bytes.toLocaleString()} 字节）—— 需要升级本插件，或自行核对后用 --tokenizer 指向新文件`
+        : `状态     : 与官方一致（基线 ${update.local_archive_bytes.toLocaleString()} 字节）`,
+    );
+  } else {
+    console.log(`上游归档 : 检查失败（${update.error}）—— 离线或 CDN 不可达时属正常`);
+  }
+  console.log(
+    `价格表   : ${prices.updated_at ?? "?"}${age != null ? `（${age} 天前）` : ""}${report.prices.stale ? " · ⚠ 已过期" : ""}`,
+  );
+  return update.ok && !update.changed ? 0 : update.ok ? 1 : 2;
+}
+
 async function cmdStats({ flags }) {
   const ledgerFile = flags.ledger ? path.resolve(String(flags.ledger)) : ledgerPath();
   const entries = readLedger(ledgerFile);
@@ -718,6 +758,8 @@ async function main() {
       return cmdInfo({ flags });
     case "tokenizer":
       return cmdTokenizer({ flags });
+    case "check-update":
+      return cmdCheckUpdate({ flags });
     case "calibrate":
       return cmdCalibrate({ flags });
     case "selftest":

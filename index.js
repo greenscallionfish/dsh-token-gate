@@ -220,6 +220,20 @@ export function apply(ctx, config = {}) {
 
   // Local data endpoint for the Web page: same origin, loopback only, no session data.
   ctx.inject(['webServer'], (webCtx) => {
+    // Upstream tokenizer check: cached for six hours so the panel can refresh freely.
+    let updateAt = 0
+    let updateValue = null
+    const updateInfo = async (api) => {
+      if (updateValue && Date.now() - updateAt < 6 * 3600 * 1000) return updateValue
+      try {
+        updateValue = await api.checkTokenizerUpdate()
+      } catch (error) {
+        updateValue = { ok: false, error: String(error?.message ?? error) }
+      }
+      updateAt = Date.now()
+      return updateValue
+    }
+
     webCtx.effect(() =>
       webCtx.webServer.register({
         kind: 'exact',
@@ -227,6 +241,7 @@ export function apply(ctx, config = {}) {
         async resource() {
           const api = await loadApi(defaults)
           const body = api.statsSnapshot({ model: defaults.defaultModel })
+          body.update = await updateInfo(api)
           return new Response(JSON.stringify(body), {
             status: 200,
             headers: { 'content-type': 'application/json; charset=utf-8', 'cache-control': 'no-store' },

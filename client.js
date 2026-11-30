@@ -490,6 +490,52 @@ window.__ModuleLoader__.load({
       );
     }
 
+    function Notes({ data }) {
+      const update = data.update;
+      const tokenizerLine = data.tokenizer?.ready
+        ? `本地词表已就绪${data.tokenizer.sha256_ok ? "（SHA-256 校验通过）" : "（校验失败，建议 tokengate tokenizer --force）"}`
+        : "本地词表未就绪";
+      const upstreamLine = update
+        ? update.ok
+          ? update.changed
+            ? `官方归档已变化（${num(update.remote_archive_bytes)} 字节 vs 基线 ${num(update.local_archive_bytes)}）：需要升级本插件，或用 --tokenizer 指向你核对过的新文件`
+            : `与官方一致（${num(update.local_archive_bytes)} 字节）`
+          : `本次未能检查（${update.error}），离线时属正常`
+        : "尚未检查";
+
+      const items = [
+        ["计数口径", "数字是「文本本体」的 token 数，且已与 API 实测逐条一致（26 类样本，0.00%）。但它不含 system prompt、工具 schema、消息包装，所以账单预估仍是下界。"],
+        ["精度分级", "精确 = 官方 tokenizer 实测；采样 ±1% = 超过 8MB 时按 32 个窗口外推；粗估 = 音视频按时长与语速推算；不可靠 = PDF 抽不出可信文本。"],
+        ["媒体边界", "图片按官方缩放规则估算（≈1300×1300、单张上限 1024，非逐像素）；音频按 3 字/秒估转写；视频帧数取决于实际抽帧。这些都可能差几成。"],
+        ["缓存与峰谷", "缓存命中价是未命中的 1/50，命不命中由服务端前缀匹配决定；北京时间工作日 9–12、14–18 为高峰（双倍）。面板给的是区间，不是账单。"],
+        ["价格时效", data.price_updated_at ? `价格表更新于 ${data.price_updated_at}${data.price_stale_warning ? "，已过期，请核对官方价格页" : ""}` : "价格表日期未知"],
+        ["词表同步", `${tokenizerLine}；${upstreamLine}`],
+      ];
+
+      return h(
+        'details',
+        { style: { marginTop: 22, borderTop: '1px solid var(--dsw-alias-border-subtle, rgba(128,128,128,0.25))', paddingTop: 12 } },
+        h('summary', { style: { cursor: 'pointer', fontSize: 12, fontWeight: 600, opacity: 0.75 } }, '注意事项与精度说明'),
+        h(
+          'div',
+          { style: { marginTop: 8, display: 'grid', gap: 8 } },
+          ...items.map(([label, text], index) =>
+            h(
+              'div',
+              { key: `note-${index}`, style: { display: 'grid', gridTemplateColumns: '88px 1fr', gap: 10, fontSize: 12 } },
+              h('span', { style: { opacity: 0.6 } }, label),
+              h('span', { style: { lineHeight: 1.65 } }, text),
+            ),
+          ),
+          h(
+            'div',
+            { style: { ...t.note, marginTop: 4 } },
+            '更新与自检：tokengate check-update（查官方词表/价格表）· tokengate tokenizer --force（重下并校验）· tokengate calibrate --extended（26 样本回归）',
+          ),
+        ),
+      );
+    }
+
     function TokenGatePanel() {
       const { data, error, loading, reload } = useSummary();
 
@@ -577,6 +623,29 @@ window.__ModuleLoader__.load({
 
         h('div', { style: t.sectionTitle }, '最近记录'),
         h(RecentTable, { data }),
+
+        data.update?.ok && data.update.changed
+          ? h(
+              'div',
+              {
+                style: {
+                  marginTop: 16,
+                  padding: '10px 12px',
+                  borderRadius: 10,
+                  fontSize: 12,
+                  border: '1px solid #f2a900',
+                  background: 'rgba(242,169,0,0.08)',
+                },
+              },
+              '⚠ 官方词表已更新：本地基线 ',
+              num(data.update.local_archive_bytes),
+              ' 字节，当前上游 ',
+              num(data.update.remote_archive_bytes),
+              ' 字节。请升级本插件，或核对后用 --tokenizer 指向新文件；升级前计数可能与线上不一致。',
+            )
+          : null,
+
+        h(Notes, { data }),
 
         h(
           'div',

@@ -15,6 +15,8 @@ import { ensureDir, userPaths } from "./paths.js";
 export const TOKENIZER_URL = "https://cdn.deepseek.com/api-docs/deepseek_v4_tokenizer.zip";
 export const TOKENIZER_SHA256 = "89085f12ef79460ac5f66d1119325ddfc694b4ab209d80bbd81d35f081dc9614";
 export const TOKENIZER_BYTES = 6_367_096;
+/** Size of the official ZIP that carries it — used to detect a published update. */
+export const TOKENIZER_ZIP_BYTES = 1_911_504;
 export const TOKENIZER_LABEL = "deepseek_v4_tokenizer.zip (official, 2026-11)";
 
 const PACKAGED = fileURLToPath(new URL("../data/tokenizer.json", import.meta.url));
@@ -124,4 +126,36 @@ export async function ensureTokenizer({ explicitPath = null, allowDownload = tru
     throw new Error("找不到 tokenizer.json：请用 --tokenizer <路径> 指定，或允许首次下载");
   }
   return downloadTokenizer(userPaths().tokenizer, { onStatus });
+}
+
+/**
+ * Ask DeepSeek's CDN whether the published tokenizer archive changed.
+ * We compare sizes rather than trusting a download: the SHA-256 this package pins is
+ * what guarantees correctness, so an update needs a package release, not a silent swap.
+ */
+export async function checkTokenizerUpdate({ timeoutMs = 8000 } = {}) {
+  try {
+    const response = await fetch(TOKENIZER_URL, {
+      method: "HEAD",
+      signal: AbortSignal.timeout(timeoutMs),
+    });
+    if (!response.ok) throw new Error(`HTTP ${response.status}`);
+    const remoteBytes = Number(response.headers.get("content-length") ?? 0);
+    return {
+      ok: true,
+      url: TOKENIZER_URL,
+      local_archive_bytes: TOKENIZER_ZIP_BYTES,
+      remote_archive_bytes: remoteBytes,
+      changed: remoteBytes > 0 && remoteBytes !== TOKENIZER_ZIP_BYTES,
+      last_modified: response.headers.get("last-modified") ?? null,
+      checked_at: new Date().toISOString(),
+    };
+  } catch (error) {
+    return {
+      ok: false,
+      url: TOKENIZER_URL,
+      error: String(error?.message ?? error),
+      checked_at: new Date().toISOString(),
+    };
+  }
 }
