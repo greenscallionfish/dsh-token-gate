@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-gate",
-  "version": "0.8.2",
+  "version": "0.8.3",
   "description": "Measure a file or directory's token count and DeepSeek cost before an agent reads it into context, with an allow/warn/block verdict.",
   "type": "module",
   "license": "MIT",

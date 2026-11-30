@@ -339,6 +339,24 @@ export function spentToday() {
   }
 }
 
+/** Panel refreshes every 15s: reuse the snapshot while the ledger is unchanged. */
+let snapshotCache = { key: null, at: 0, value: null };
+
+export function statsSnapshot(options = {}) {
+  const file = ledgerFile();
+  let key = `${file}:none`;
+  try {
+    const stat = fs.statSync(file);
+    key = `${file}:${stat.size}:${stat.mtimeMs}`;
+  } catch {
+    /* ledger absent: the key above still identifies the empty state */
+  }
+  if (snapshotCache.key === key && Date.now() - snapshotCache.at < 2000) return snapshotCache.value;
+  const value = computeSnapshot(options);
+  snapshotCache = { key, at: Date.now(), value };
+  return value;
+}
+
 /** Fast path for the read gate: no sections, no duplicate scan — just tokens and money. */
 export function quickQuote(target, { model = null, turns = 20, date = new Date() } = {}) {
   const prices = loadPrices(PRICES_FILE);
@@ -722,6 +740,9 @@ export async function measureFile(file, { mode = "auto", model = null, turns = 2
   const started = Date.now();
 
   const wantsExact = mode === "exact" || (mode !== "sample" && stat.size <= EXACT_BYTES);
+  if (wantsExact && stat.size > 512 * 1024 * 1024) {
+    throw new Error("文件超过 512MB，精确模式会读很久；请用 sample 模式或先分段");
+  }
   const counted = wantsExact ? await countFileStream(file, tk) : await sampleEstimate(file, tk, stat.size);
   const tokens = counted.tokens;
   const cost = quote(prices, { model: resolvedModel, tokens, turns, date });
@@ -750,7 +771,7 @@ export async function measureFile(file, { mode = "auto", model = null, turns = 2
  * Snapshot for the Web page / any local consumer: nothing session-specific,
  * just what the ledger and the price table currently say.
  */
-export function statsSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } = {}) {
+function computeSnapshot({ model = null, recent = 8, topFiles = 8, days = 14 } = {}) {
   const prices = loadPrices(PRICES_FILE);
   const limits = loadLimits(LIMITS_FILE);
   const entries = readLedger(ledgerFile());

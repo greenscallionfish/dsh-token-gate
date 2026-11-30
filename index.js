@@ -219,6 +219,24 @@ export function apply(ctx, config = {}) {
   }
 
   // Local data endpoint for the Web page: same origin, loopback only, no session data.
+  /**
+   * Reject cross-site callers. The endpoints sit on the same loopback origin as the
+   * app and need no cookie, so without this check any page open in the browser could
+   * use `{path}` to probe the filesystem (existence, size, token count).
+   */
+  const foreignOrigin = (origin, host) => {
+    if (!origin) return false
+    try {
+      return new URL(origin).host !== host
+    } catch {
+      return true
+    }
+  }
+  const rejectCrossSite = (headers) => {
+    const get = (name) => (typeof headers?.get === 'function' ? headers.get(name) : headers?.[name])
+    return get('sec-fetch-site') === 'cross-site' || foreignOrigin(get('origin'), get('host'))
+  }
+
   ctx.inject(['webServer'], (webCtx) => {
     // Upstream tokenizer check: cached for six hours so the panel can refresh freely.
     let updateAt = 0
@@ -238,7 +256,10 @@ export function apply(ctx, config = {}) {
       webCtx.webServer.register({
         kind: 'exact',
         path: '/plugins/dsh-token-gate/api/summary',
-        async resource() {
+        async resource(request) {
+          if (rejectCrossSite(request.headers)) {
+            return new Response('forbidden: cross-site request', { status: 403 })
+          }
           const api = await loadApi(defaults)
           const body = api.statsSnapshot({ model: defaults.defaultModel })
           body.update = await updateInfo(api)
@@ -261,6 +282,7 @@ export function apply(ctx, config = {}) {
             res.end(JSON.stringify(body))
           }
           if (req.method !== 'POST') return json(405, { error: 'POST only' })
+          if (rejectCrossSite(req.headers)) return json(403, { error: '拒绝跨站请求：面板之外不允许调用测量接口' })
 
           const chunks = []
           let size = 0

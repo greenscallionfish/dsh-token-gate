@@ -11,10 +11,32 @@ export function ledgerPath() {
   return userPaths().ledger;
 }
 
+/** Keep the ledger bounded: past this size the oldest lines move to `<file>.1`. */
+const LEDGER_MAX_BYTES = 8 * 1024 * 1024;
+const LEDGER_KEEP_LINES = 20_000;
+
+function rotateLedger(file) {
+  try {
+    const lines = fs.readFileSync(file, "utf8").split("\n").filter(Boolean);
+    if (lines.length <= LEDGER_KEEP_LINES) return;
+    const keep = lines.slice(-LEDGER_KEEP_LINES);
+    const old = lines.slice(0, lines.length - LEDGER_KEEP_LINES);
+    fs.writeFileSync(`${file}.1`, `${old.join("\n")}\n`, "utf8");
+    fs.writeFileSync(file, `${keep.join("\n")}\n`, "utf8");
+  } catch {
+    /* rotation is housekeeping: never fail a write because of it */
+  }
+}
+
 export function appendLedger(entry, file = ledgerPath()) {
   const line = JSON.stringify({ ts: new Date().toISOString(), ...entry });
   ensureDir(path.dirname(file));
   fs.appendFileSync(file, line + "\n", "utf8");
+  try {
+    if (fs.statSync(file).size > LEDGER_MAX_BYTES) rotateLedger(file);
+  } catch {
+    /* ignore */
+  }
 }
 
 export function readLedger(file = ledgerPath()) {

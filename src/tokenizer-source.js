@@ -82,7 +82,7 @@ export function extractFromZip(zip, namePattern) {
 export async function downloadTokenizer(target = userPaths().tokenizer, { onStatus } = {}) {
   const notify = onStatus ?? (() => {});
   notify(`正在下载 DeepSeek 官方 tokenizer（${TOKENIZER_LABEL}）…`);
-  const response = await fetch(TOKENIZER_URL);
+  const response = await fetch(TOKENIZER_URL, { signal: AbortSignal.timeout(120_000) });
   if (!response.ok) throw new Error(`下载失败：HTTP ${response.status}`);
   const zip = Buffer.from(await response.arrayBuffer());
   const { data } = extractFromZip(zip, /(^|\/)tokenizer\.json$/);

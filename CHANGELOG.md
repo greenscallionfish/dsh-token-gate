@@ -4,6 +4,30 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.8.3] — 2026-11-30
+
+### Security
+
+- **两个本地 HTTP 端点增加同源校验**。它们不需要 Cookie，此前任何网页都能用
+  `POST {path}` 探测本机文件（是否存在、多大、多少 token），`summary` 还会泄露账本里的路径。
+  现在带外来 `Origin` 或 `sec-fetch-site: cross-site` 的请求一律 403；命令行/脚本不受影响。
+- 词表下载补上 120 秒超时，网络卡住时不再无限等待。
+
+### Fixed
+
+- **账本无上限增长**：面板每 15 秒全量读一次账本，长期使用会越来越慢。现在超过 8MB 自动轮转，
+  保留最近 20,000 条，其余挪到 `ledger.jsonl.1`。
+- 面板快照按账本指纹缓存 2 秒，连续刷新不再重复解析。
+- 精确模式增加 512MB 上限，超过时提示改用采样，而不是把主机读死。
+
+## [0.8.2] — 2026-11-30
+
+### Added
+
+- `tokengate check-update`：向官方 CDN 发 HEAD，比对词表归档字节数，检测模型换代；
+  结果缓存 6 小时，上游变化时面板顶部直接告警。
+- 面板底部「注意事项与精度说明」：计数口径、精度分级、媒体边界、缓存与峰谷、价格时效、词表同步。
+
 ## [0.8.1] — 2026-11-30
 
 ### Verified
