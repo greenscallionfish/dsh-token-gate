@@ -20,6 +20,8 @@
 | 典型文件成本 | 2,791 token 的 Markdown：首次读取 ¥0.0028，携带 20 轮合计 ¥0.0039 |
 | 依赖 | **0**（含内置 ZIP / PDF / 图片解析，不引入任何第三方包） |
 
+![dsh-token-gate](docs/assets/hero.svg)
+
 ---
 
 ## 目录
@@ -135,10 +137,10 @@ node src/cli.js plan .\spec.md --budget 1200
 node src/cli.js read .\spec.md --budget 1200     # 受控版 cat，只输出计划内片段
 ```
 
-**评分策略**（`--mode value`，默认）：标题 +2、代码 +1、表格 +2、开头 +2、前 20% +1、重复 −10。
+🎯 **评分策略**（`--mode value`，默认）：标题 +2、代码 +1、表格 +2、开头 +2、前 20% +1、重复 −10。
 不需要判断力时用 `--mode head`，从开头顺序读。
 
-**重复检测**：规范化（去空白、去列表符号、统一大小写）后**整段完全一致**才计为重复。
+🔁 **重复检测**：规范化（去空白、去列表符号、统一大小写）后**整段完全一致**才计为重复。
 保守策略——宁可漏报，也不把不同内容说成重复。
 
 ## 媒体文件测量
@@ -185,6 +187,8 @@ curl.exe -X POST http://127.0.0.1:3505/plugins/dsh-token-gate/api/measure `
 
 ## 阈值与闸门
 
+![决策流程](docs/assets/flow.svg)
+
 两套阈值并存，任一越线即触发：
 
 | 维度 | 判据 | 默认档位（chat） |
@@ -225,7 +229,7 @@ node src/cli.js limits --profile chat --warn 4000 --block 30000
 **退出码**：`0` 放行 · `1` 预警 · `2` 拦截 · `3` 出错。
 `--force` 可在拦截时强行放行，账本会记 `forced: true`。
 
-> **Windows 提示**：`node src/cli.js meter x.md --json > out.json` 在 PowerShell 5.1 下会写成 UTF-16。
+> ⚠️ **Windows 提示**：`node src/cli.js meter x.md --json > out.json` 在 PowerShell 5.1 下会写成 UTF-16。
 > 用 `--json --out out.json`（工具按 UTF-8 无 BOM 写），或 `| Set-Content -Encoding utf8`。
 
 ## JSON 契约
@@ -253,7 +257,7 @@ node src/cli.js limits --profile chat --warn 4000 --block 30000
 
 ## 让 agent 过闸门
 
-### 插件模式（推荐）
+### 🧩 插件模式（推荐）
 
 `index.js` 把测量能力注册成模型可调用的 `token_gate` 工具：
 
@@ -267,7 +271,7 @@ token_gate(path="D:/big.json", enforce=true)      # 判 block 时让调用直接
 `tokengate stats` 可见（`kind: "agent_tool"`）。
 插件配置在 `cordis.patch.yml`：`defaultModel` / `turns` / `maxSections` / `budget` / `projectDir`。
 
-### CLI 模式（不装插件）
+### 🧪 CLI 模式（不装插件）
 
 1. **规则式**：在 `AGENTS.md` 写一句「读取 >100KB 或大小未知的文件前，先跑 `guard --json`」；
 2. **包装式**：用退出码硬拦，`if ($LASTEXITCODE -eq 2) { 只读摘要 }`。
@@ -302,7 +306,7 @@ node src/cli.js calibrate
 - 当前表更新于 **2026-11-30**，来源见文件内 `source`。
 - 面板的费用估算是「全部模型 × 全部时段」矩阵，当前时段高亮。
 
-**关于货币与第三方网关**：价格表源自 DeepSeek 官方文档，单位人民币。
+💱 **关于货币与第三方网关**：价格表源自 DeepSeek 官方文档，单位人民币。
 若通过 OpenRouter 等网关调用，把 `currency` 改成 `"USD"` 并替换为网关报价即可
 （面板会显示 `$`）。分词结果不受网关影响。
 
@@ -315,10 +319,10 @@ node src/cli.js calibrate
 | 价格 / 阈值覆盖 | 同目录放同名 `prices.json` / `limits.json` 即生效 |
 | 整体迁移 | 设 `TOKENGATE_HOME` 指向任意可写目录 |
 
-- **词表不随包分发**：首次使用时从 DeepSeek 官方 CDN 下载 `deepseek_v4_tokenizer.zip`，
+- 📦 **词表不随包分发**：首次使用时从 DeepSeek 官方 CDN 下载 `deepseek_v4_tokenizer.zip`，
   解包后校验固定 SHA-256（`89085f12…9614`，6,367,096 字节），通过才写入缓存。
   离线场景用 `--tokenizer <路径>` 或 `TOKENGATE_TOKENIZER` 指向自备文件。
-- **文件不上传**：面板与 API 全部在本机处理，只输出统计结果。
+- 🔒 **文件不上传**：面板与 API 全部在本机处理，只输出统计结果。
 - 记账失败（沙箱 / 只读盘）只警告一次，**不会让测量失败**。
 
 ## 性能

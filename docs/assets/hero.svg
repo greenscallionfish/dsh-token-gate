@@ -1,0 +1,69 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1200 300" width="1200" height="300" role="img" aria-label="dsh-token-gate — 读之前先算清 token 与花费">
+  <defs>
+    <linearGradient id="bg" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0C1117"/>
+      <stop offset="55%" stop-color="#121820"/>
+      <stop offset="100%" stop-color="#0C1117"/>
+    </linearGradient>
+    <linearGradient id="amber" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+    <pattern id="grid" width="26" height="26" patternUnits="userSpaceOnUse">
+      <path d="M26 0 H0 V26" fill="none" stroke="#1A2330" stroke-width="1"/>
+    </pattern>
+  </defs>
+
+  <rect width="1200" height="300" fill="url(#bg)"/>
+  <rect width="1200" height="300" fill="url(#grid)" opacity="0.45"/>
+  <rect x="0" y="0" width="1200" height="3" fill="url(#amber)"/>
+
+  <g font-family="Inter, 'Segoe UI', system-ui, -apple-system, Arial, sans-serif">
+    <rect x="64" y="56" width="126" height="26" rx="13" fill="#2A1E08" stroke="#6B4A12"/>
+    <text x="127" y="74" fill="#FCD34D" font-size="12" font-weight="600" letter-spacing="1.3" text-anchor="middle">TOKEN GATE</text>
+
+    <text x="64" y="130" fill="#F8FAFC" font-size="42" font-weight="700" letter-spacing="-0.6">dsh-token-gate</text>
+    <text x="64" y="168" fill="#94A3B8" font-size="18">Measure tokens and cost before you read.</text>
+
+    <g font-size="13" font-weight="600">
+      <rect x="64" y="196" width="96" height="30" rx="8" fill="#1A1408" stroke="#3F3311"/>
+      <text x="112" y="216" fill="#FCD34D" text-anchor="middle">0 deps</text>
+
+      <rect x="170" y="196" width="150" height="30" rx="8" fill="#1A1408" stroke="#3F3311"/>
+      <text x="245" y="216" fill="#FCD34D" text-anchor="middle">0.00% vs API</text>
+
+      <rect x="330" y="196" width="112" height="30" rx="8" fill="#1A1408" stroke="#3F3311"/>
+      <text x="386" y="216" fill="#FCD34D" text-anchor="middle">5 MB/s</text>
+    </g>
+  </g>
+
+  <!-- 右侧：三层费用柱状示意 -->
+  <g transform="translate(760,62)" font-family="Inter, 'Segoe UI', system-ui, Arial, sans-serif">
+    <line x1="0" y1="176" x2="340" y2="176" stroke="#243040" stroke-width="1"/>
+
+    <!-- 首次读取 -->
+    <rect x="16" y="96" width="56" height="80" rx="6" fill="#1E3A5F" stroke="#2E5C8A"/>
+    <text x="44" y="190" fill="#94A3B8" font-size="11.5" text-anchor="middle">首次</text>
+    <text x="44" y="86" fill="#93C5FD" font-size="12" font-weight="600" text-anchor="middle">¥0.0056</text>
+
+    <!-- 常驻 20 轮 -->
+    <rect x="108" y="126" width="56" height="50" rx="6" fill="#155E75" stroke="#0E7490"/>
+    <text x="136" y="190" fill="#94A3B8" font-size="11.5" text-anchor="middle">20 轮</text>
+    <text x="136" y="116" fill="#67E8F9" font-size="12" font-weight="600" text-anchor="middle">¥0.0022</text>
+
+    <!-- 最坏情况 -->
+    <rect x="200" y="22" width="56" height="154" rx="6" fill="#7C2D12" stroke="#9A3412"/>
+    <text x="228" y="190" fill="#94A3B8" font-size="11.5" text-anchor="middle">最坏</text>
+    <text x="228" y="12" fill="#FDBA74" font-size="12" font-weight="600" text-anchor="middle">¥0.117</text>
+
+    <!-- 裁定药丸 -->
+    <g transform="translate(276,60)" font-size="11" font-weight="600">
+      <rect x="0" y="0" width="64" height="24" rx="12" fill="#06281B" stroke="#166534"/>
+      <text x="32" y="16" fill="#4ADE80" text-anchor="middle">ALLOW</text>
+      <rect x="0" y="34" width="64" height="24" rx="12" fill="#2A2008" stroke="#854D0E"/>
+      <text x="32" y="50" fill="#FBBF24" text-anchor="middle">WARN</text>
+      <rect x="0" y="68" width="64" height="24" rx="12" fill="#2A0F0F" stroke="#991B1B"/>
+      <text x="32" y="84" fill="#F87171" text-anchor="middle">BLOCK</text>
+    </g>
+  </g>
+</svg>

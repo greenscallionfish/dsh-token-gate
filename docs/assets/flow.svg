@@ -1,0 +1,82 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1100 400" width="1100" height="400" role="img" aria-label="读取前的决策流程：测量 → 分段 → 裁定 → 受控读取">
+  <defs>
+    <linearGradient id="panel" x1="0" y1="0" x2="0" y2="1">
+      <stop offset="0%" stop-color="#0C1117"/>
+      <stop offset="100%" stop-color="#090D13"/>
+    </linearGradient>
+    <linearGradient id="flow" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#FBBF24"/>
+      <stop offset="100%" stop-color="#F97316"/>
+    </linearGradient>
+    <marker id="ar" viewBox="0 0 10 10" refX="9" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+      <path d="M0 0 L10 5 L0 10 z" fill="#FBBF24"/>
+    </marker>
+  </defs>
+
+  <rect width="1100" height="400" rx="14" fill="url(#panel)" stroke="#1F2937"/>
+
+  <g font-family="Inter, 'Segoe UI', system-ui, -apple-system, Arial, sans-serif">
+    <text x="40" y="50" fill="#F8FAFC" font-size="19" font-weight="700">Before the model reads anything</text>
+    <text x="40" y="74" fill="#64748B" font-size="13">同一份文本，先算清它值多少 token、多少钱，再决定读多少</text>
+
+    <!-- 步骤 1 -->
+    <g>
+      <rect x="40" y="112" width="196" height="92" rx="12" fill="#12181F" stroke="#2A3542"/>
+      <text x="138" y="142" fill="#FCD34D" font-size="12" font-weight="700" letter-spacing="0.8" text-anchor="middle">STEP 1 · MEASURE</text>
+      <text x="138" y="166" fill="#E5E7EB" font-size="14" font-weight="600" text-anchor="middle">精确 token 计数</text>
+      <text x="138" y="188" fill="#6B7280" font-size="12" text-anchor="middle">官方 tokenizer.json</text>
+    </g>
+
+    <line x1="236" y1="158" x2="268" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+
+    <!-- 步骤 2 -->
+    <g>
+      <rect x="270" y="112" width="196" height="92" rx="12" fill="#12181F" stroke="#2A3542"/>
+      <text x="368" y="142" fill="#FCD34D" font-size="12" font-weight="700" letter-spacing="0.8" text-anchor="middle">STEP 2 · SPLIT</text>
+      <text x="368" y="166" fill="#E5E7EB" font-size="14" font-weight="600" text-anchor="middle">分段占比 + 重复检测</text>
+      <text x="368" y="188" fill="#6B7280" font-size="12" text-anchor="middle">找出最贵的几段</text>
+    </g>
+
+    <line x1="466" y1="158" x2="498" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+
+    <!-- 步骤 3 -->
+    <g>
+      <rect x="500" y="112" width="196" height="92" rx="12" fill="#12181F" stroke="#2A3542"/>
+      <text x="598" y="142" fill="#FCD34D" font-size="12" font-weight="700" letter-spacing="0.8" text-anchor="middle">STEP 3 · VERDICT</text>
+      <text x="598" y="166" fill="#E5E7EB" font-size="14" font-weight="600" text-anchor="middle">token / 费用阈值</text>
+      <text x="598" y="188" fill="#6B7280" font-size="12" text-anchor="middle">allow · warn · block</text>
+    </g>
+
+    <line x1="696" y1="158" x2="728" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+
+    <!-- 步骤 4 -->
+    <g>
+      <rect x="730" y="112" width="330" height="92" rx="12" fill="#1A1408" stroke="#5A4413"/>
+      <text x="895" y="142" fill="#FCD34D" font-size="12" font-weight="700" letter-spacing="0.8" text-anchor="middle">STEP 4 · CONTROLLED READ</text>
+      <text x="895" y="166" fill="#FDE68A" font-size="14" font-weight="600" text-anchor="middle">只读计划内区间（带行号）</text>
+      <text x="895" y="188" fill="#8A7038" font-size="12" text-anchor="middle">plan / read · 省下的就是没读的</text>
+    </g>
+
+    <!-- 三条出路 -->
+    <line x1="598" y1="204" x2="598" y2="240" stroke="#334155" stroke-width="1.4"/>
+    <line x1="430" y1="240" x2="800" y2="240" stroke="#334155" stroke-width="1.4"/>
+
+    <g font-size="12" font-weight="600">
+      <rect x="352" y="252" width="150" height="34" rx="9" fill="#06281B" stroke="#166534"/>
+      <text x="427" y="274" fill="#4ADE80" text-anchor="middle">ALLOW · 直接读</text>
+
+      <rect x="514" y="252" width="168" height="34" rx="9" fill="#2A2008" stroke="#854D0E"/>
+      <text x="598" y="274" fill="#FBBF24" text-anchor="middle">WARN · 挑段读</text>
+
+      <rect x="694" y="252" width="170" height="34" rx="9" fill="#2A0F0F" stroke="#991B1B"/>
+      <text x="779" y="274" fill="#F87171" text-anchor="middle">BLOCK · 谢绝</text>
+    </g>
+
+    <!-- 底部说明 -->
+    <line x1="40" y1="318" x2="1060" y2="318" stroke="#16202B"/>
+    <text x="40" y="346" fill="#4B5563" font-size="12" font-family="ui-monospace, SFMono-Regular, Menlo, monospace">
+      exit code 0 = allow · 1 = warn · 2 = block · 3 = error
+    </text>
+    <text x="1060" y="346" fill="#4B5563" font-size="12" text-anchor="end">本地处理 · 不上传 · 零依赖</text>
+  </g>
+</svg>
