@@ -20,3 +20,5 @@ test/fixtures/_*.md
 # 系统杂物
 .DS_Store
 Thumbs.db
+# workspace-identity 写入的身份标记，不应提交
+.dsh-workspace-id

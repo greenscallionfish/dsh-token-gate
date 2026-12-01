@@ -49,7 +49,7 @@ node src/cli.js meter .\README.md      # 零依赖，不需要 npm install
 ### 方式三：离线包
 
 ```powershell
-npm pack        # 得到 dsh-token-gate-0.2.0.tgz
+npm pack        # 得到 dsh-token-gate-<version>.tgz
 ```
 
 ## 快速开始
@@ -365,7 +365,7 @@ Markdown 表格    118  64  64   +0  0.00%
 ```powershell
 # 1) 本地目录（开发）：DSH 的 Plugins → Add plugin 或 plugin_manager install_bundle
 # 2) 打包成 tarball 给别人
-npm pack                      # 生成 dsh-token-gate-0.2.0.tgz（约 40KB，不含词表）
+npm pack                      # 生成 dsh-token-gate-<version>.tgz（约 40KB，不含词表）
 # 3) 发到 npm 后，任何人：Plugins → Add plugin → dsh-token-gate
 npm publish --access public
 ```
