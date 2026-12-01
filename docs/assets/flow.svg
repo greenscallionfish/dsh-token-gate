@@ -27,7 +27,7 @@
       <text x="138" y="188" fill="#6B7280" font-size="12" text-anchor="middle">官方 tokenizer.json</text>
     </g>
 
-    <line x1="236" y1="158" x2="268" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="236" y1="158" x2="268" y2="158" stroke="#FBBF24" stroke-width="2" marker-end="url(#ar)"/>
 
     <!-- 步骤 2 -->
     <g>
@@ -37,7 +37,7 @@
       <text x="368" y="188" fill="#6B7280" font-size="12" text-anchor="middle">找出最贵的几段</text>
     </g>
 
-    <line x1="466" y1="158" x2="498" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="466" y1="158" x2="498" y2="158" stroke="#FBBF24" stroke-width="2" marker-end="url(#ar)"/>
 
     <!-- 步骤 3 -->
     <g>
@@ -47,7 +47,7 @@
       <text x="598" y="188" fill="#6B7280" font-size="12" text-anchor="middle">allow · warn · block</text>
     </g>
 
-    <line x1="696" y1="158" x2="728" y2="158" stroke="url(#flow)" stroke-width="2" marker-end="url(#ar)"/>
+    <line x1="696" y1="158" x2="728" y2="158" stroke="#FBBF24" stroke-width="2" marker-end="url(#ar)"/>
 
     <!-- 步骤 4 -->
     <g>
