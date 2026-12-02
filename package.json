@@ -67,6 +67,7 @@
     "smoke": "node tools/smoke.mjs",
     "fixture": "node tools/make-fixture.mjs",
     "tokenizer": "node src/cli.js tokenizer",
-    "prepublishOnly": "node src/selftest.js && node tools/check-pack.mjs"
+    "prepublishOnly": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs",
+    "check": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs"
   }
 }
