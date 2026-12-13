@@ -218,6 +218,8 @@ function renderSummary(value) {
 }
 
 export function apply(ctx, config = {}) {
+  // 注册期异常兜底：任何 ctx.* 注册失败都不允许变成宿主加载失败。
+  try {
   const defaults = {
     defaultModel: config.defaultModel ?? 'deepseek-flash',
     turns: Number(config.turns ?? 20),
@@ -676,4 +678,13 @@ export function apply(ctx, config = {}) {
       }),
     ),
   )
+  } catch (error) {
+    try {
+      ctx?.logger?.warn?.(
+        `token-gate: 注册失败，插件以降级模式运行：${String(error?.message ?? error)}`,
+      )
+    } catch {
+      /* 日志也不能抛 */
+    }
+  }
 }

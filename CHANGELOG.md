@@ -4,6 +4,23 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.2] — 2026-12-13
+
+### Fixed
+
+- **加载期异常兜底**：`apply()` 里的 `ctx.inject()`、`ctx.on('tools/pre-execute')`、
+  `ctx.tools.register()` 以前**没有任何外层保护**。DSH 一旦改动这些注册 API，
+  apply 抛错就会变成**宿主加载失败**（0.7.0 的那次事故就是这一类）。
+  现在整个 apply 体被 try/catch 包住，注册失败只记录一条降级警告。
+- 新增 `tools/apply-guards.mjs`（4 项）：模拟 `ctx.on` / `ctx.inject` / `tools.register`
+  抛错以及「连 logger 都没有」的敌对上下文，要求 `apply()` 一律不抛错。
+  已接进 `npm run check` 与 `prepublishOnly`。
+
+### Verified
+
+- 全套检查通过：`selftest` + `check-docs` + `check-pack` + `apply-guards`。
+- 插件在 DSH 0.3.0-rc.1 上正常加载并注册 `token_gate` 工具。
+
 ## [0.9.1] — 2026-11-30
 
 ### Fixed

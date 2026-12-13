@@ -1,7 +1,7 @@
 # dsh-token-gate
 
 [![ci](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml)
-[![version](https://img.shields.io/badge/version-0.9.1-blue.svg)](https://github.com/greenscallionfish/dsh-token-gate/releases)
+[![version](https://img.shields.io/badge/version-0.9.2-blue.svg)](https://github.com/greenscallionfish/dsh-token-gate/releases)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
 [![deps](https://img.shields.io/badge/dependencies-0-brightgreen.svg)](package.json)
 
@@ -238,7 +238,7 @@ node src/cli.js limits --profile chat --warn 4000 --block 30000
 
 ```jsonc
 {
-  "schema": 1, "tool": "token-gate", "version": "0.9.1",
+  "schema": 1, "tool": "token-gate", "version": "0.9.2",
   "file": { "path": "...", "name": "spec.md", "size_bytes": 9771, "encoding": "utf-8", "lines": 269 },
   "tokenizer": { "type": "BPE", "vocab": 128000, "merges": 127741 },
   "totals": { "tokens": 2791, "chars": 5245, "tok_per_char": 0.532, "sections": 25, "strategy": "headings" },

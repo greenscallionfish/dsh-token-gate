@@ -1,6 +1,6 @@
 {
   "name": "dsh-token-gate",
-  "version": "0.9.1",
+  "version": "0.9.2",
   "description": "Measure a file or directory's token count and DeepSeek cost before an agent reads it into context, with an allow/warn/block verdict.",
   "type": "module",
   "license": "MIT",
@@ -67,7 +67,7 @@
     "smoke": "node tools/smoke.mjs",
     "fixture": "node tools/make-fixture.mjs",
     "tokenizer": "node src/cli.js tokenizer",
-    "prepublishOnly": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs",
-    "check": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs"
+    "prepublishOnly": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs && node tools/apply-guards.mjs",
+    "check": "node src/selftest.js && node tools/check-docs.mjs && node tools/check-pack.mjs && node tools/apply-guards.mjs"
   }
 }
