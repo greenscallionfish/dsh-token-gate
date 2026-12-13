@@ -1,5 +1,7 @@
 # dsh-token-gate
 
+[简体中文](./README.md) · [English](./README.en.md)
+
 [![ci](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml/badge.svg)](https://github.com/greenscallionfish/dsh-token-gate/actions/workflows/ci.yml)
 [![version](https://img.shields.io/badge/version-0.9.3-blue.svg)](https://github.com/greenscallionfish/dsh-token-gate/releases)
 [![license](https://img.shields.io/badge/license-MIT-green.svg)](./LICENSE)
@@ -20,7 +22,9 @@
 | 典型文件成本 | 2,791 token 的 Markdown：首次读取 ¥0.0028，携带 20 轮合计 ¥0.0039 |
 | 依赖 | **0**（含内置 ZIP / PDF / 图片解析，不引入任何第三方包） |
 
-![dsh-token-gate](docs/assets/hero.svg)
+![dsh-token-gate](icon.svg)
+
+![工作原理与快速操作指南：选择文件、估算、闸门裁定、按行读取](docs/assets/guide.svg)
 
 ---
 
