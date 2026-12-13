@@ -107,6 +107,16 @@ const baseLogger = { info() {}, warn() {}, error() {} };
   check("无 logger 且注册全失败时 apply 不抛", error === null, error?.message);
 }
 
+// 5) 声明层面：不硬依赖任何服务，否则服务改名会让插件整体失活
+{
+  const fs = await import("node:fs");
+  const source = fs.readFileSync(new URL("../index.js", import.meta.url), "utf8");
+  const inject = /export const inject\s*=\s*(\[[^\]]*\])/.exec(source)?.[1] ?? "(缺失)";
+  check("inject 为空（不硬依赖 tools/webServer）", inject === "[]", inject);
+  check("tools 走受保护读取", source.includes("service(ctx, 'tools')?.register?"));
+  check("不再直接访问 ctx.tools", !/ctx\.tools\b/.test(source));
+}
+
 const passed = results.filter((r) => r.ok).length;
 for (const r of results) console.log(`${r.ok ? "PASS" : "FAIL"}  ${r.label}${r.detail ? `  (${r.detail})` : ""}`);
 console.log(`\n${passed}/${results.length} 通过`);

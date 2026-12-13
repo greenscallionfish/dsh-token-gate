@@ -4,6 +4,16 @@ All notable changes are recorded here. The format follows
 [Keep a Changelog](https://keepachangelog.com/en/1.1.0/) and the project uses
 [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.9.3] — 2026-12-13
+
+### Fixed
+
+- **移除 `inject = ['tools']`**：把 `tools` 声明为必需服务，意味着 DSH 一旦重命名该服务，
+  Cordis 会让整个插件停摆——而且**不会调用 `apply()`**，上一版的 try/catch 兜底根本轮不到。
+  这是「服务改名 → 插件静默消失」的最后一个入口。
+- `tools` 改为 `service(ctx, 'tools')` 受保护读取；缺失时只跳过工具注册，闸门与命令行不受影响。
+- 新增 3 项断言：`inject` 为空、`tools` 走受保护读取、不再直接访问 `ctx.tools`。
+
 ## [0.9.2] — 2026-12-13
 
 ### Fixed

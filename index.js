@@ -13,7 +13,40 @@ import { basename, dirname, join, resolve } from 'node:path'
 import { fileURLToPath, pathToFileURL } from 'node:url'
 
 export const name = 'token-gate-tool'
-export const inject = ['tools']
+// 不声明必需服务：tools 改名时插件仍要加载，由 service() 受保护读取。
+export const inject = []
+
+/** 受保护的服务读取：不声明 inject 时也要能安全拿到（或拿不到）。 */
+/** 单个注册点失败时只记警告，不影响其它注册。 */
+function safeRegister(fn) {
+  try {
+    return fn();
+  } catch (error) {
+    try {
+      (globalThis.console?.warn ?? (() => {}))(
+        `token-gate: 注册失败（降级运行）${String(error?.message ?? error)}`,
+      );
+    } catch {
+      /* 日志也不能抛 */
+    }
+    return undefined;
+  }
+}
+function service(ctx, name) {
+  try {
+    if (typeof ctx?.get === 'function') {
+      const value = ctx.get(name);
+      if (value !== undefined) return value;
+    }
+  } catch {
+    /* inactive context or unknown service */
+  }
+  try {
+    return ctx?.[name];
+  } catch {
+    return undefined;
+  }
+}
 
 const HERE = dirname(fileURLToPath(import.meta.url))
 
@@ -604,8 +637,8 @@ export function apply(ctx, config = {}) {
     }
   }
 
-  ctx.effect(() =>
-    ctx.tools.register(
+  safeRegister(() =>
+    service(ctx, 'tools')?.register?.(
       defineTool({
         name: 'token_gate',
         description:
