@@ -9,8 +9,6 @@
 
 > Measure tokens and estimated DeepSeek cost before an agent reads a file. Then decide whether to allow, warn, or block.
 
-![Document scanned through the token gate](icon.svg)
-
 ![How it works and quick guide: choose a file, estimate, check the gate, and read selected lines](docs/assets/guide.svg)
 
 **dsh-token-gate** is a zero-dependency local metering and cost gate for files and directories. It uses DeepSeek's official `tokenizer.json` for exact text token counts, reports section-level usage and duplicate content, estimates costs, and provides actionable read plans with line ranges.

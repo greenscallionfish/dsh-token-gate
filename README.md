@@ -22,9 +22,7 @@
 | 典型文件成本 | 2,791 token 的 Markdown：首次读取 ¥0.0028，携带 20 轮合计 ¥0.0039 |
 | 依赖 | **0**（含内置 ZIP / PDF / 图片解析，不引入任何第三方包） |
 
-![dsh-token-gate](icon.svg)
-
-![工作原理与快速操作指南：选择文件、估算、闸门裁定、按行读取](docs/assets/guide.svg)
+![工作原理与操作指南：选择文件、统计 Token、检查阈值、按需读取重点行](docs/assets/guide-zh.png)
 
 ---
 
